@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -28,7 +29,7 @@ func TestUsageLinesCoverSubcommands(t *testing.T) {
 }
 
 func TestUsageFlag(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "cortex")
+	bin := filepath.Join(t.TempDir(), exeName("cortex"))
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build cortex: %v\n%s", err, out)
 	}
@@ -91,7 +92,7 @@ func TestUsagePlainWhenStdoutNotATerminal(t *testing.T) {
 // runs first, so --help is still honoured (exit 0, usage on stdout) no matter
 // where --tools / --show-tools appear.
 func TestToolsFlagDoesNotShadowHelp(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "cortex")
+	bin := filepath.Join(t.TempDir(), exeName("cortex"))
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build cortex: %v\n%s", err, out)
 	}
@@ -125,4 +126,13 @@ func TestToolsFlagDoesNotShadowHelp(t *testing.T) {
 			}
 		})
 	}
+}
+
+// exeName adds ".exe" on Windows, which won't run a built binary without
+// it (#288). Tests that `go build -o` the cortex binary name it with this.
+func exeName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
 }
