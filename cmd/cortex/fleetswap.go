@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dereksantos/cortex/internal/lineedit"
 	"github.com/dereksantos/cortex/internal/style"
 )
 
@@ -250,19 +251,34 @@ func (fs *fleetSwap) run(ctx context.Context, model string) error {
 
 // switchFleetModel is /model's hook after SetModel: on a fleet with a swap
 // control plane, load the model and wait for it with the in-place line.
-// Ctrl-C stops the wait, not the load. When the fleet definitely can't load
-// it (refused, or failed), the session goes back to prev — otherwise every
-// next request would name a model the fleet won't serve.
-func switchFleetModel(cs *CortexSession, model, prev string) {
+// ESC or Ctrl-C stops the wait, not the load. When the fleet definitely can't
+// load it (refused, or failed), the session goes back to prev — otherwise
+// every next request would name a model the fleet won't serve.
+//
+// The interactive REPL keeps the terminal in cbreak with ISIG off, so Ctrl-C
+// arrives as a byte, never as SIGINT: with an editor the wait is cancelled by
+// editor.Interruptible (the same watcher a turn uses), and the keys typed
+// during the wait come back as type-ahead for the next prompt. Without one
+// (piped, plain) the wait listens for SIGINT.
+func switchFleetModel(cs *CortexSession, editor *lineedit.Terminal, model, prev string) (typeAhead string) {
 	fc := fleetControlFor(cs.Config)
 	if fc == nil {
-		return
+		return ""
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
+	var ctx context.Context
+	if editor != nil {
+		var stop func() string
+		ctx, stop = editor.Interruptible(context.Background())
+		defer func() { typeAhead = stop() }()
+	} else {
+		var stop context.CancelFunc
+		ctx, stop = signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+	}
 	err := newFleetSwap(fc, os.Stdout, renderEnabled()).run(ctx, model)
 	if errors.Is(err, errFleetLoadFailed) && prev != "" && prev != model {
 		cs.SetModel(prev)
 		_, _ = fmt.Fprintln(os.Stdout, style.Paint("code model -> "+prev+" (back; "+model+" didn't load)", style.Dim))
 	}
+	return typeAhead
 }

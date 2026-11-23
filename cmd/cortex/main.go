@@ -972,7 +972,7 @@ func main() {
 						prev := session.Request.Model
 						session.SetModel(id)
 						fmt.Println(style.Paint("code model -> "+id, style.Dim))
-						switchFleetModel(session, id, prev)
+						typeAhead = switchFleetModel(session, editor, id, prev)
 					}
 				}
 				continue
@@ -985,7 +985,7 @@ func main() {
 				prev := session.Request.Model
 				session.SetModel(name)
 				fmt.Printf("code model -> %s\n", name)
-				switchFleetModel(session, name, prev)
+				typeAhead = switchFleetModel(session, editor, name, prev)
 			}
 			continue
 		}
