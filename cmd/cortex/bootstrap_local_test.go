@@ -396,7 +396,7 @@ func TestDetectLocal(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			det := detectLocal(t.Context(), &http.Client{}, tt.specs(t), mediumTier())
+			det := detectLocal(t.Context(), &http.Client{}, tt.specs(t), mediumTier(), nil)
 			if tt.want.server == "" {
 				if det.Offer != nil {
 					t.Fatalf("offer = %+v, want none", *det.Offer)
@@ -434,7 +434,7 @@ func TestDetectLocalSlowServerIsBounded(t *testing.T) {
 	slow := func() string { return (&fakeOllama{delay: time.Minute}).server(t).URL }
 	specs := []localServerSpec{specFor(kindOllama, slow()), specFor(kindLMStudio, slow()), specFor(kindLlamaCpp, slow())}
 	start := time.Now()
-	det := detectLocal(t.Context(), &http.Client{}, specs, mediumTier())
+	det := detectLocal(t.Context(), &http.Client{}, specs, mediumTier(), nil)
 	elapsed := time.Since(start)
 	if det.Offer != nil || len(det.Hints) != 0 {
 		t.Errorf("detectLocal = %+v, want nothing from hung servers", det)
@@ -681,7 +681,7 @@ func TestRunGuidedBootstrapLocalOllama(t *testing.T) {
 			cfgPath := isolateBootstrap(t)
 			f := standardOllama()
 			orig := bootstrapLocalSpecs
-			bootstrapLocalSpecs = []localServerSpec{specFor(kindOllama, f.server(t).URL)}
+			bootstrapLocalSpecs = func() []localServerSpec { return []localServerSpec{specFor(kindOllama, f.server(t).URL)} }
 			defer func() { bootstrapLocalSpecs = orig }()
 
 			stdout, _ := captureStd(t, tt.input, runGuidedBootstrap)
@@ -714,9 +714,11 @@ func TestHeadlessBootstrapWritesConfigOnStderr(t *testing.T) {
 			cfgPath := isolateBootstrap(t)
 			orig := bootstrapLocalSpecs
 			defer func() { bootstrapLocalSpecs = orig }()
-			bootstrapLocalSpecs = []localServerSpec{specFor(kindOllama, closedURL(t))}
+			bootstrapLocalSpecs = func() []localServerSpec { return []localServerSpec{specFor(kindOllama, closedURL(t))} }
 			if tt.withLocal {
-				bootstrapLocalSpecs = []localServerSpec{specFor(kindOllama, standardOllama().server(t).URL)}
+				bootstrapLocalSpecs = func() []localServerSpec {
+					return []localServerSpec{specFor(kindOllama, standardOllama().server(t).URL)}
+				}
 			}
 			stdout, stderr := captureStd(t, "", maybeRunHeadlessBootstrap)
 			if stdout != "" {
@@ -836,7 +838,7 @@ func TestSmallModelHintEntryPoints(t *testing.T) {
 			isolateBootstrap(t)
 			orig := bootstrapLocalSpecs
 			defer func() { bootstrapLocalSpecs = orig }()
-			bootstrapLocalSpecs = []localServerSpec{specFor(kindOllama, tt.fake().server(t).URL)}
+			bootstrapLocalSpecs = func() []localServerSpec { return []localServerSpec{specFor(kindOllama, tt.fake().server(t).URL)} }
 
 			var out string
 			if tt.headless {

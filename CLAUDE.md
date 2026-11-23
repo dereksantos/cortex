@@ -515,10 +515,16 @@ and its config is the user layer only.
 On a true first run (no user config, no project config, no
 `CORTEX_BACKEND`) the REPL and `cortex turn` resolve a backend and save it
 to the user config (`cmd/cortex/bootstrap*.go`): an OpenRouter key from
-env/keychain, then a local model server (Ollama, LM Studio, llama.cpp —
-model picked by name and RAM tier, both roles set to it, Ollama given a
-`num_ctx` variant because its `/v1` API cannot set the context per
-request), then (terminal only) the guided OpenRouter key prompt. See
+env/keychain, then a model server (Ollama, LM Studio, llama.cpp, vLLM, or
+any OpenAI-compatible server) on this machine or a host it already knows —
+`/etc/hosts`, `~/.ssh/config`, online Tailscale peers, crossed with the
+common inference ports and identified by what each answers
+(`cmd/cortex/bootstrap_discover.go`); the first candidate in that fixed
+order whose model answers a one-token test request wins, and a server on
+another machine is seated only after an interactive yes (model picked by
+name and RAM tier, both roles set to it, Ollama given a `num_ctx` variant
+because its `/v1` API cannot set the context per request), then (terminal
+only) the guided OpenRouter key prompt. See
 "Interactive first-run setup" in `docs/configuration.md`.
 
 ```json

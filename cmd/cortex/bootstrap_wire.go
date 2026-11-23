@@ -97,7 +97,7 @@ func decideBootstrap(userConfigExists, projectConfigExists, hasBackendEnv, inter
 // point them at fakes: no test may probe the real localhost servers, read
 // the real keychain, or shell out for RAM.
 var (
-	bootstrapLocalSpecs           = defaultLocalServerSpecs
+	bootstrapLocalSpecs           = discoveredServerSpecs
 	bootstrapDefaultRoot          = defaultEndpoint
 	bootstrapKeyProbe    KeyProbe = envKeychainKeyProbe{}
 	bootstrapRAM                  = totalSystemRAM
@@ -160,7 +160,7 @@ func runGuidedBootstrap() {
 		Out:         os.Stdout,
 		Err:         os.Stderr,
 		ConfigPath:  userConfigPath(),
-		Specs:       bootstrapLocalSpecs,
+		Specs:       bootstrapLocalSpecs(),
 		Tier:        machineTier(),
 		Key:         bootstrapKeyProbe,
 		Guided:      interactiveGuidedSetup{In: os.Stdin, Out: os.Stdout},
@@ -175,7 +175,7 @@ func runNonInteractiveBootstrap() {
 		Out:         os.Stderr,
 		Err:         os.Stderr,
 		ConfigPath:  userConfigPath(),
-		Specs:       bootstrapLocalSpecs,
+		Specs:       bootstrapLocalSpecs(),
 		DefaultRoot: bootstrapDefaultRoot,
 		Tier:        machineTier(),
 		Key:         bootstrapKeyProbe,
@@ -237,7 +237,7 @@ func (b bootstrapRun) run() (ResolvedBackend, bootstrapOutcome) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		det = detectLocal(ctx, b.Client, b.Specs, b.Tier)
+		det = detectLocal(ctx, b.Client, b.Specs, b.Tier, b.Out)
 	}()
 	if !b.Interactive {
 		answers = endpointAnswers(ctx, b.Client, b.DefaultRoot)
@@ -280,13 +280,13 @@ func (b bootstrapRun) run() (ResolvedBackend, bootstrapOutcome) {
 
 	if o := det.Offer; o != nil && resolved.Source == o.Source() {
 		fmt.Fprintf(b.Out, "cortex: using %s with %s (%s context) — saved to %s\n",
-			o.Spec.Name, resolved.Model, windowLabel(resolved.Window), b.ConfigPath)
+			o.Spec.where(), resolved.Model, windowLabel(resolved.Window), b.ConfigPath)
 		return resolved, outcomePersisted
 	}
 	fmt.Fprintf(b.Out, "cortex: configured a %s backend (%s) — saved to %s\n", resolved.Backend, resolved.Source, b.ConfigPath)
 	if o := det.Offer; o != nil {
 		fmt.Fprintf(b.Out, "cortex: also found %s with %s (%s context). To use it instead, see \"Interactive first-run setup\" in docs/configuration.md.\n",
-			o.Spec.Name, o.BaseModel, windowLabel(o.Window))
+			o.Spec.where(), o.BaseModel, windowLabel(o.Window))
 	}
 	return resolved, outcomePersisted
 }
