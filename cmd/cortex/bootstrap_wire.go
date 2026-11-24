@@ -102,6 +102,7 @@ var (
 	bootstrapKeyProbe    KeyProbe = envKeychainKeyProbe{}
 	bootstrapRAM                  = totalSystemRAM
 	bootstrapHTTPClient           = &http.Client{}
+	bootstrapPicker               = inspectOnFreshTerminal
 )
 
 // maybeRunGuidedBootstrap runs decideBootstrap over the real environment
@@ -154,7 +155,7 @@ func printFirstRunHint(w io.Writer) {
 // runGuidedBootstrap is the interactive first run: prompts on stdin,
 // messages on stdout, failures on stderr.
 func runGuidedBootstrap() {
-	bootstrapRun{
+	run := bootstrapRun{
 		Interactive: true,
 		In:          os.Stdin,
 		Out:         os.Stdout,
@@ -165,7 +166,11 @@ func runGuidedBootstrap() {
 		Key:         bootstrapKeyProbe,
 		Guided:      interactiveGuidedSetup{In: os.Stdin, Out: os.Stdout},
 		Client:      bootstrapHTTPClient,
-	}.run()
+	}
+	if pickerUsable() {
+		run.Picker, run.ReadKey = bootstrapPicker, readKeyHidden
+	}
+	run.run()
 }
 
 // runNonInteractiveBootstrap is the prompt-free first run: every message on
@@ -210,6 +215,10 @@ type bootstrapRun struct {
 	Key         KeyProbe
 	Guided      GuidedSetup
 	Client      *http.Client
+	// Picker and ReadKey drive the model-server picker (bootstrap_picker.go);
+	// nil keeps the one-question flow.
+	Picker  func(lineedit.View) error
+	ReadKey func(prompt string) string
 }
 
 // bootstrapOutcome reports what run did, for tests.
@@ -250,7 +259,8 @@ func (b bootstrapRun) run() (ResolvedBackend, bootstrapOutcome) {
 	resolver := &BackendResolver{
 		Config: fileConfigProbe{Path: b.ConfigPath},
 		Key:    b.Key,
-		Local:  localServerStage{Detection: det, Interactive: b.Interactive, In: b.In, Out: b.Out, Client: b.Client},
+		Local: localServerStage{Detection: det, Interactive: b.Interactive, In: b.In, Out: b.Out, Client: b.Client, Tier: b.Tier,
+			Picker: b.Picker, ReadKey: b.ReadKey},
 	}
 	if b.Interactive && b.Guided != nil {
 		resolver.Guided = b.Guided

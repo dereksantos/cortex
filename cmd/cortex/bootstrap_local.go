@@ -38,6 +38,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dereksantos/cortex/internal/lineedit"
 	"github.com/dereksantos/cortex/pkg/llm"
 )
 
@@ -132,6 +133,8 @@ type localServer struct {
 	// NeedsKey is a server that refused its model listing (401/403): it is
 	// there, but cannot be used without an API key.
 	NeedsKey bool
+	// Key is the API key the user gave for it in the picker ("" for none).
+	Key string
 }
 
 // localOffer is the stage's proposal: which server and model to seat, with
@@ -153,6 +156,8 @@ type localOffer struct {
 	// ParamsB is the picked model's parameter count in billions; 0 when the
 	// server did not report one.
 	ParamsB float64
+	// Key is the server's API key, when the user gave one in the picker.
+	Key string
 }
 
 // smallModelParamsB is the size below which the stage tells the user that a
@@ -193,6 +198,14 @@ type localDetection struct {
 	// Hints holds one fix-it line per server that answered but had no
 	// usable model, in precedence order.
 	Hints []string
+	// Servers is every server that answered, in precedence order — what the
+	// picker (bootstrap_picker.go) shows.
+	Servers []localServer
+	// Tested holds each test request sent so far (smokeKey).
+	Tested map[string]smokeResult
+	// Checked is how many candidates were probed; Took how long listing took.
+	Checked int
+	Took    time.Duration
 }
 
 // detectLocal probes specs concurrently, then walks the servers that
@@ -202,8 +215,9 @@ type localDetection struct {
 // for this machine's servers. progress, when non-nil, gets one line per
 // test request (it can take a while: it may load the model).
 func detectLocal(ctx context.Context, client *http.Client, specs []localServerSpec, tier ModelSuggestion, progress io.Writer) localDetection {
+	start := time.Now()
 	servers := listLocalServers(ctx, client, specs)
-	var det localDetection
+	det := localDetection{Servers: servers, Tested: map[string]smokeResult{}, Checked: len(specs), Took: time.Since(start)}
 	for _, s := range servers {
 		if s.NeedsKey {
 			det.Hints = append(det.Hints, needsKeyHint(s.Spec))
@@ -217,7 +231,14 @@ func detectLocal(ctx context.Context, client *http.Client, specs []localServerSp
 		if progress != nil {
 			fmt.Fprintf(progress, "cortex: trying %s on %s…\n", offer.BaseModel, offer.Spec.where())
 		}
-		if err := smokeOffer(ctx, client, offer); err != nil {
+		tried := time.Now()
+		err := smokeOffer(ctx, client, offer)
+		if err != nil {
+			det.Tested[smokeKey(offer.Spec.Root, offer.BaseModel)] = smokeResult{Err: shortErr(err)}
+		} else {
+			det.Tested[smokeKey(offer.Spec.Root, offer.BaseModel)] = smokeResult{OK: true, Took: time.Since(tried)}
+		}
+		if err != nil {
 			det.Hints = append(det.Hints, fmt.Sprintf("%s at %s lists %s, but a test request failed: %v", offer.Spec.where(), offer.Spec.Root, offer.BaseModel, err))
 			continue
 		}
@@ -789,9 +810,22 @@ type localServerStage struct {
 	In          io.Reader
 	Out         io.Writer
 	Client      *http.Client
+	Tier        ModelSuggestion
+	// Picker, when set, shows every server found in the inspector instead
+	// of the one-question flow (bootstrap_picker.go); ReadKey reads an API
+	// key for a server that needs one. Both nil off a rendering terminal.
+	Picker  func(lineedit.View) error
+	ReadKey func(prompt string) string
 }
 
 func (s localServerStage) Probe() (ResolvedBackend, bool) {
+	if s.Interactive && s.Picker != nil && len(s.Detection.Servers) > 0 {
+		o, ok := s.pickInteractively()
+		if !ok {
+			return ResolvedBackend{}, false
+		}
+		return s.seat(o), true
+	}
 	o := s.Detection.Offer
 	if o == nil {
 		for _, h := range s.Detection.Hints {
@@ -825,13 +859,20 @@ func (s localServerStage) Probe() (ResolvedBackend, bool) {
 			return ResolvedBackend{}, false
 		}
 	}
-	if o.Note != "" {
-		fmt.Fprintln(s.Out, "cortex: note: "+o.Note)
-	}
 	if !s.Interactive {
 		if h := smallModelHint(*o, false); h != "" {
 			fmt.Fprintln(s.Out, "cortex: note: "+h)
 		}
+	}
+	return s.seat(*o), true
+}
+
+// seat applies an accepted offer: prints its note, creates the Ollama
+// num_ctx variant when needed, saves a picker-given key, and returns the
+// backend to persist.
+func (s localServerStage) seat(o localOffer) ResolvedBackend {
+	if o.Note != "" {
+		fmt.Fprintln(s.Out, "cortex: note: "+o.Note)
 	}
 	model := o.Model
 	if o.DeriveNumCtx {
@@ -844,13 +885,16 @@ func (s localServerStage) Probe() (ResolvedBackend, bool) {
 				o.Model, o.BaseModel, o.Window)
 		}
 	}
+	keyEnv, keyService := s.keyRef(o)
 	return ResolvedBackend{
-		Source:   o.Source(),
-		Backend:  llm.Backend(o.Spec.Kind),
-		Endpoint: o.Endpoint(),
-		Model:    model,
-		Window:   o.Window,
-	}, true
+		Source:     o.Source(),
+		Backend:    llm.Backend(o.Spec.Kind),
+		Endpoint:   o.Endpoint(),
+		Model:      model,
+		Window:     o.Window,
+		KeyEnv:     keyEnv,
+		KeyService: keyService,
+	}
 }
 
 // readLineUnbuffered reads up to and including '\n' one byte at a time, so

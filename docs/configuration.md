@@ -308,6 +308,30 @@ for one token (`trying <model> on <server>…`). It can take a while, since it
 may load the model. A server whose test request fails gets a hint and the
 next candidate is tried.
 
+**The picker.** On an interactive terminal (and unless `NO_COLOR` or
+`CORTEX_LOOP_RENDER=0` is set) every server found opens in one full-screen
+picker (`cmd/cortex/bootstrap_picker.go`, the same inspector as `/model` and
+`/sessions`), one row per model, grouped by host:
+
+```
+model servers · 30 checked in 0.3s · enter uses a model or adds a key · esc skips · remote servers get your prompts and code
+> this machine             Ollama :11434  qwen2.5-coder:14b       14.8B  recommended · ok 0.4s
+                                          llama3.2:3b              3.2B
+  chatterbox (ssh config)  server :4000   —                              needs a key
+  gibson (tailscale)       vLLM :8000     Qwen3-Coder-30B    64k    30B  remote
+```
+
+The recommended server comes first, so Enter alone takes it. Typing
+filters. Enter on another model sends it the test request first and uses it
+if it answers; a failure is printed and the picker reopens with the row
+marked. Enter on a server that needs a key asks for the key (not echoed),
+then lists that server's models with it; the key is saved to the macOS
+Keychain as `cortex-backend-<host>-<port>` and the config names it in
+`backend.key_service` (where the Keychain is unavailable it lasts the
+session, and `cortex` says to export `CORTEX_BACKEND_KEY`). Picking a remote
+model is the yes for that machine. ESC skips to the next stage. Without the
+picker, the one-question flow below applies.
+
 **Another machine.** Your prompts and code would go to it, so:
 
 - Interactive: `Found … at http://100.123.88.86:8000, from tailscale. That is
