@@ -555,7 +555,39 @@ func fingerprintServer(ctx context.Context, client *http.Client, spec localServe
 			Embedding:     strings.Contains(strings.ToLower(d.ID), "embed"),
 		})
 	}
+	if kind == kindOpenAI {
+		routerContexts(ctx, client, root, out)
+	}
 	return localServer{Spec: named(kind), Models: out}, true
+}
+
+// routerContexts fills each model's ContextLength from a LiteLLM-style
+// router's /model/info (max_input_tokens) — switchboard and LiteLLM answer
+// it; a plain /v1/models listing carries no context size. Best effort: no
+// answer leaves the models as they were.
+func routerContexts(ctx context.Context, client *http.Client, root string, models []localModel) {
+	var info struct {
+		Data []struct {
+			ModelName string `json:"model_name"`
+			ModelInfo struct {
+				MaxInputTokens int `json:"max_input_tokens"`
+			} `json:"model_info"`
+		} `json:"data"`
+	}
+	if st, err := probeGet(ctx, client, root+"/model/info", &info); st != http.StatusOK || err != nil {
+		return
+	}
+	byName := map[string]int{}
+	for _, d := range info.Data {
+		if d.ModelInfo.MaxInputTokens > 0 {
+			byName[d.ModelName] = d.ModelInfo.MaxInputTokens
+		}
+	}
+	for i := range models {
+		if n, ok := byName[models[i].ID]; ok && models[i].ContextLength == 0 {
+			models[i].ContextLength = n
+		}
+	}
 }
 
 // kindDisplayName is the name a fingerprinted server is shown under.
@@ -570,7 +602,7 @@ func kindDisplayName(k localServerKind) string {
 	case kindVLLM:
 		return "vLLM"
 	default:
-		return "an OpenAI-compatible server"
+		return "a model server"
 	}
 }
 

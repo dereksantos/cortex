@@ -318,7 +318,7 @@ picker (`cmd/cortex/bootstrap_picker.go`, the same inspector as `/model` and
 
 ```
 model servers · 30 checked in 0.3s · enter uses a model or adds a key · esc skips · remote servers get your prompts and code
-> this machine             Ollama :11434  qwen2.5-coder:14b       14.8B  recommended · ok 0.4s
+❯ this machine             Ollama :11434  qwen2.5-coder:14b       14.8B  recommended · ok 0.4s
                                           llama3.2:3b              3.2B
   chatterbox (ssh config)  server :4000   —                              needs a key
   gibson (tailscale)       vLLM :8000     Qwen3-Coder-30B    64k    30B  remote

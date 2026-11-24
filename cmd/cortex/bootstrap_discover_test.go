@@ -299,8 +299,8 @@ func TestDetectLocalTriesBeforeOffering(t *testing.T) {
 		if o.BaseModel != "qwen3-coder-480b" || !o.Spec.Remote || o.Source() != "openai-network" {
 			t.Fatalf("run %d: offer %+v (source %s), want the remote 480b", run, o, o.Source())
 		}
-		if !strings.Contains(progress.String(), "trying qwen2.5-coder-7b on an OpenAI-compatible server") ||
-			!strings.Contains(progress.String(), "trying qwen3-coder-480b on an OpenAI-compatible server on gibson") {
+		if !strings.Contains(progress.String(), "trying qwen2.5-coder-7b on a model server (:") ||
+			!strings.Contains(progress.String(), "trying qwen3-coder-480b on a model server on gibson (:") {
 			t.Errorf("progress = %q", progress.String())
 		}
 		if first == "" {
@@ -329,7 +329,7 @@ func TestDetectLocalTriesBeforeOffering(t *testing.T) {
 // seated headless, and interactively only on an explicit yes (default no).
 func TestLocalServerStageRemoteNeedsYes(t *testing.T) {
 	offer := localOffer{
-		Spec:      localServerSpec{Kind: kindOpenAI, Name: "an OpenAI-compatible server", Root: "http://100.64.0.7:8000", Host: "gibson", Origin: "tailscale", Remote: true},
+		Spec:      localServerSpec{Kind: kindOpenAI, Name: "a model server", Root: "http://100.64.0.7:8000", Host: "gibson", Origin: "tailscale", Remote: true},
 		BaseModel: "coder", Model: "coder", Window: 32768,
 	}
 	tests := []struct {
@@ -340,7 +340,7 @@ func TestLocalServerStageRemoteNeedsYes(t *testing.T) {
 		outHas      string
 	}{
 		{"headless", false, "", false, "on another machine. Run cortex in a terminal once to confirm it, or set CORTEX_BACKEND=http://100.64.0.7:8000/v1"},
-		{"enter means no", true, "\n", false, "Skipped an OpenAI-compatible server on gibson."},
+		{"enter means no", true, "\n", false, "Skipped a model server on gibson (:8000)."},
 		{"n", true, "n\n", false, "Skipped"},
 		{"yes", true, "y\n", true, "your prompts and code will be sent to it. Use it? [y/N]"},
 	}
@@ -357,6 +357,42 @@ func TestLocalServerStageRemoteNeedsYes(t *testing.T) {
 			}
 			if ok && (rb.Source != "openai-network" || rb.Endpoint != "http://100.64.0.7:8000/v1" || rb.Model != "coder") {
 				t.Errorf("resolved %+v", rb)
+			}
+		})
+	}
+}
+
+// TestRouterContextsAndRemoteWindow: a LiteLLM-style router's /model/info
+// gives each model its context size, and a remote server's window is that
+// size — not this machine's RAM-tier window (32k on the 16 GiB tier).
+func TestRouterContextsAndRemoteWindow(t *testing.T) {
+	root := routes(t, map[string]any{
+		"/v1/models": map[string]any{"data": []map[string]any{{"id": "qwen3.8-27b"}, {"id": "devstral"}}},
+		"/model/info": map[string]any{"data": []map[string]any{
+			{"model_name": "qwen3.8-27b", "model_info": map[string]any{"max_input_tokens": 131072}},
+			{"model_name": "devstral", "model_info": map[string]any{"max_input_tokens": 32768}},
+		}},
+	})
+	s, ok := fingerprintServer(t.Context(), &http.Client{}, localServerSpec{Kind: kindAuto, Root: root})
+	if !ok || len(s.Models) != 2 || s.Models[0].ContextLength != 131072 || s.Models[1].ContextLength != 32768 {
+		t.Fatalf("fingerprint = %+v %v", s, ok)
+	}
+	tier := mediumTier()
+	for _, tt := range []struct {
+		name   string
+		remote bool
+		want   int
+	}{
+		{"remote: the server's window", true, 131072},
+		{"this machine: capped by the RAM tier", false, tier.Code.Window},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := s
+			srv.Spec.Remote = tt.remote
+			srv.Models = s.Models[:1]
+			o, ok := offerFor(t.Context(), &http.Client{}, srv, tier)
+			if !ok || o.Window != tt.want {
+				t.Errorf("window = %d (%v), want %d", o.Window, ok, tt.want)
 			}
 		})
 	}

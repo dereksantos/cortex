@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -74,12 +75,20 @@ type localServerSpec struct {
 	Remote bool
 }
 
-// where names the server for the user: "Ollama", or "Ollama on gibson".
+// where names the server for the user: "Ollama", "Ollama on gibson", or —
+// for a server known only by its API — "a model server on chatterbox
+// (:4000)", the port being the one thing that tells two of those apart.
 func (s localServerSpec) where() string {
+	name := s.Name
 	if s.Remote && s.Host != "" {
-		return s.Name + " on " + s.Host
+		name += " on " + s.Host
 	}
-	return s.Name
+	if s.Kind == kindOpenAI {
+		if u, err := url.Parse(s.Root); err == nil && u.Port() != "" {
+			name += " (:" + u.Port() + ")"
+		}
+	}
+	return name
 }
 
 const (
@@ -337,7 +346,14 @@ func offerFor(ctx context.Context, client *http.Client, s localServer, tier Mode
 	}
 
 	desired := tier.Code.Window
-	if pick.ContextLength > 0 && pick.ContextLength < desired {
+	switch {
+	case s.Spec.Remote && pick.ServedContext > 0:
+		// Another machine's window is its own: what it serves, not what
+		// this machine's RAM tier would run.
+		desired = pick.ServedContext
+	case s.Spec.Remote && pick.ContextLength > 0:
+		desired = pick.ContextLength
+	case pick.ContextLength > 0 && pick.ContextLength < desired:
 		desired = pick.ContextLength
 	}
 	offer := localOffer{Spec: s.Spec, BaseModel: pick.ID, Model: pick.ID, Window: desired, ParamsB: pick.ParamsB}

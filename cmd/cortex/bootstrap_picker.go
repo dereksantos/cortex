@@ -7,8 +7,9 @@
 //
 // Each body line is one selectable row — the harness's cursor indexes body
 // lines — so grouping is by column, not by header rows: the host is printed on
-// the first row of its group and left blank below it. Plain text by the REPL's
-// rule: aligned columns, color roles, no box drawing.
+// the first row of its group and left blank below it. Aligned columns and
+// color roles, no box drawing; the cursor row is marked with the prompt's ❯
+// (the limited richer rendering allowed since 2026-11-23, docs/tui-polish.md).
 //
 // The picker is an enhancement of the plain [Y/n] question: no TTY, NO_COLOR
 // and CORTEX_LOOP_RENDER=0 keep that question, byte for byte.
@@ -27,6 +28,7 @@ import (
 
 	"github.com/dereksantos/cortex/internal/lineedit"
 	"github.com/dereksantos/cortex/internal/style"
+	"github.com/dereksantos/cortex/internal/tools"
 	"golang.org/x/term"
 )
 
@@ -288,7 +290,7 @@ func (p *serverPicker) Lines(width int) []string {
 		}
 		mark := "  "
 		if i == p.cursor {
-			mark = "> "
+			mark = tools.PromptGlyph + " "
 		}
 		plain := mark + pad(host, wHost) + "  " + pad(where, wWhere) + "  " + pad(r.name, wName) + "  " +
 			lpad(r.ctx, wCtx) + "  " + lpad(r.size, wSize) + "  "

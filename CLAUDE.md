@@ -225,7 +225,11 @@ line exactly as typed.
 The REPL is plain-text by decision (2026-07-19): no icon set (the old
 ◆▸✻⤷⚠✦ glyphs are gone), ANSI color and the context gauge are kept — with
 one exception Derek made 2026-10-09: the prompt marker is `❯`
-(`tools.PromptGlyph`). In a live REPL turn (anchored prompt —
+(`tools.PromptGlyph`). Derek relaxed the rule 2026-11-23: "some limited use
+of nicer text rendering is ok" — the default is still plain text, and any
+richer rendering must still read with color stripped and keep the
+degradation paths byte-exact (docs/tui-polish.md). First use: the
+first-run model-server picker marks its cursor row with `❯`. In a live REPL turn (anchored prompt —
 `tools.BeginTurn(live)`), every tool call prints ONE line when it finishes —
 `HH:MM:SS  verb     target …  result`, verb in a fixed column, result (diff
 `+9 -2`, a summary, elapsed past 1s) right-aligned at the content width

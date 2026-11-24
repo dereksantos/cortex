@@ -32,7 +32,7 @@ func pickerDetection() localDetection {
 		},
 	}
 	keyed := localServer{
-		Spec:     localServerSpec{Kind: kindOpenAI, Name: "an OpenAI-compatible server", Root: "http://chatterbox:4000", Host: "chatterbox", Origin: "ssh config", Remote: true},
+		Spec:     localServerSpec{Kind: kindOpenAI, Name: "a model server", Root: "http://chatterbox:4000", Host: "chatterbox", Origin: "ssh config", Remote: true},
 		NeedsKey: true,
 	}
 	vllm := localServer{
@@ -56,7 +56,7 @@ func TestServerPickerLayout(t *testing.T) {
 	p := newServerPicker(pickerDetection(), mediumTier(), nil)
 	p.SetCursor(0)
 	want := []string{
-		"> this machine             Ollama :11434  qwen2.5-coder:14b       14.8B  recommended · ok 0.4s",
+		"❯ this machine             Ollama :11434  qwen2.5-coder:14b       14.8B  recommended · ok 0.4s",
 		"                                          llama3.2:3b              3.2B",
 		"  chatterbox (ssh config)  server :4000   —                              needs a key",
 		"  gibson (tailscale)       vLLM :8000     Qwen3-Coder-30B    64k    30B  remote",
@@ -146,7 +146,7 @@ func TestPickerKeyFlow(t *testing.T) {
 	t.Cleanup(func() { storeBackendKey = origStore })
 
 	det := localDetection{
-		Servers: []localServer{{Spec: localServerSpec{Kind: kindOpenAI, Name: "an OpenAI-compatible server", Root: root, Host: "chatterbox", Origin: "ssh config", Remote: true}, NeedsKey: true}},
+		Servers: []localServer{{Spec: localServerSpec{Kind: kindOpenAI, Name: "a model server", Root: root, Host: "chatterbox", Origin: "ssh config", Remote: true}, NeedsKey: true}},
 		Checked: 10,
 	}
 	keys := []string{"bad", "good"}
@@ -167,7 +167,7 @@ func TestPickerKeyFlow(t *testing.T) {
 	if !ok {
 		t.Fatalf("not seated; out %q", out.String())
 	}
-	if len(prompts) != 2 || !strings.Contains(prompts[0], "API key for an OpenAI-compatible server on chatterbox") {
+	if len(prompts) != 2 || !strings.Contains(prompts[0], "API key for a model server on chatterbox (:") {
 		t.Errorf("prompts = %q", prompts)
 	}
 	if !strings.Contains(out.String(), "refused that key") {
@@ -245,7 +245,7 @@ func TestPickerHostedRow(t *testing.T) {
 	det.Offer = &offer
 
 	lines := plainLines(newServerPicker(det, mediumTier(), hosted))
-	if !strings.HasPrefix(lines[0], "> openrouter.ai") || !strings.Contains(lines[0], "vendor/free-coder:free") ||
+	if !strings.HasPrefix(lines[0], "❯ openrouter.ai") || !strings.Contains(lines[0], "vendor/free-coder:free") ||
 		!strings.Contains(lines[0], "128k") || !strings.Contains(lines[0], "recommended · hosted") {
 		t.Errorf("first row = %q", lines[0])
 	}
