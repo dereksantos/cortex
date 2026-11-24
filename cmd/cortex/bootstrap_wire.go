@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/dereksantos/cortex/internal/lineedit"
+	"github.com/dereksantos/cortex/pkg/llm"
 )
 
 // openRouterEnvVar is the env var name docs/configuration.md's examples
@@ -256,11 +257,24 @@ func (b bootstrapRun) run() (ResolvedBackend, bootstrapOutcome) {
 		return ResolvedBackend{}, outcomeDefaultAnswers
 	}
 
+	// With the picker, every option sits on one screen: a key found in
+	// env/keychain becomes the picker's first (recommended) row instead of
+	// winning before the servers are shown.
+	pickerMode := b.Interactive && b.Picker != nil && len(det.Servers) > 0
+	key := b.Key
+	var hosted *ResolvedBackend
+	if pickerMode && key != nil {
+		if source, ok := key.Probe(); ok {
+			pick := curatedTopPick()
+			hosted = &ResolvedBackend{Source: source, Backend: llm.BackendOpenRouter, Endpoint: openRouterEndpoint, Model: pick.ID, Window: pick.Window}
+			key = nil
+		}
+	}
 	resolver := &BackendResolver{
 		Config: fileConfigProbe{Path: b.ConfigPath},
-		Key:    b.Key,
+		Key:    key,
 		Local: localServerStage{Detection: det, Interactive: b.Interactive, In: b.In, Out: b.Out, Client: b.Client, Tier: b.Tier,
-			Picker: b.Picker, ReadKey: b.ReadKey},
+			Picker: b.Picker, ReadKey: b.ReadKey, Hosted: hosted},
 	}
 	if b.Interactive && b.Guided != nil {
 		resolver.Guided = b.Guided
@@ -288,6 +302,11 @@ func (b bootstrapRun) run() (ResolvedBackend, bootstrapOutcome) {
 		return resolved, outcomeNone
 	}
 
+	if pickerMode {
+		fmt.Fprintf(b.Out, "cortex: using %s at %s (%s context) — saved to %s\n",
+			resolved.Model, resolved.Endpoint, windowLabel(resolved.Window), b.ConfigPath)
+		return resolved, outcomePersisted
+	}
 	if o := det.Offer; o != nil && resolved.Source == o.Source() {
 		fmt.Fprintf(b.Out, "cortex: using %s with %s (%s context) — saved to %s\n",
 			o.Spec.where(), resolved.Model, windowLabel(resolved.Window), b.ConfigPath)

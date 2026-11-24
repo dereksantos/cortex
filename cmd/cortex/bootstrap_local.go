@@ -816,15 +816,25 @@ type localServerStage struct {
 	// key for a server that needs one. Both nil off a rendering terminal.
 	Picker  func(lineedit.View) error
 	ReadKey func(prompt string) string
+	// Hosted is the OpenRouter backend a key in env/keychain would seat,
+	// shown as the picker's first row; nil when there is no key.
+	Hosted *ResolvedBackend
 }
 
 func (s localServerStage) Probe() (ResolvedBackend, bool) {
 	if s.Interactive && s.Picker != nil && len(s.Detection.Servers) > 0 {
-		o, ok := s.pickInteractively()
-		if !ok {
-			return ResolvedBackend{}, false
+		o, useHosted, ok := s.pickInteractively()
+		switch {
+		case useHosted:
+			return *s.Hosted, true
+		case ok:
+			return s.seat(o), true
+		case s.Hosted != nil:
+			// ESC with a key on hand keeps the default the key always gave.
+			fmt.Fprintln(s.Out, "Keeping OpenRouter (your key is already set up).")
+			return *s.Hosted, true
 		}
-		return s.seat(o), true
+		return ResolvedBackend{}, false
 	}
 	o := s.Detection.Offer
 	if o == nil {

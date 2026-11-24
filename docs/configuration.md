@@ -262,8 +262,11 @@ seats a backend wins:
 
 **Why a key comes first.** A key in the environment or the Keychain is
 something the user set up on purpose; a running local server may be there
-for other tools. When both exist, the key wins and the confirmation names
-the local server too:
+for other tools. With the picker (below), the key does not win before the
+servers are shown: OpenRouter is the picker's first, recommended row, so
+Enter (or ESC) keeps it and any server found is one arrow key away.
+Without the picker (headless, no TTY, `NO_COLOR`), the key wins and the
+confirmation names the server found too:
 
 ```
 cortex: configured a openrouter backend (openrouter-env) — saved to ~/.cortex/config.json
@@ -321,7 +324,10 @@ model servers · 30 checked in 0.3s · enter uses a model or adds a key · esc s
   gibson (tailscale)       vLLM :8000     Qwen3-Coder-30B    64k    30B  remote
 ```
 
-The recommended server comes first, so Enter alone takes it. Typing
+The recommended option comes first, so Enter alone takes it: with an
+OpenRouter key already set up that is an `openrouter.ai  OpenRouter` row
+(the curated free pick, `recommended · hosted`), and the
+best server found is marked `best found`; ESC keeps OpenRouter. Typing
 filters. Enter on another model sends it the test request first and uses it
 if it answers; a failure is printed and the picker reopens with the row
 marked. Enter on a server that needs a key asks for the key (not echoed),

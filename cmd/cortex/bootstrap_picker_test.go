@@ -53,7 +53,7 @@ func pickerDetection() localDetection {
 // takes it), each host is named once per group, columns align, embeddings
 // are hidden, and status says tested / remote / needs a key.
 func TestServerPickerLayout(t *testing.T) {
-	p := newServerPicker(pickerDetection(), mediumTier())
+	p := newServerPicker(pickerDetection(), mediumTier(), nil)
 	p.SetCursor(0)
 	want := []string{
 		"> this machine             Ollama :11434  qwen2.5-coder:14b       14.8B  recommended · ok 0.4s",
@@ -231,3 +231,72 @@ func TestBackendKeyService(t *testing.T) {
 		}
 	}
 }
+
+// TestPickerHostedRow: with an OpenRouter key set up, OpenRouter is the
+// first, recommended row (Enter keeps today's default), the best server
+// found is labeled as such, picking a server seats it instead, and ESC
+// keeps OpenRouter.
+func TestPickerHostedRow(t *testing.T) {
+	withRealSmoke(t)
+	good := chatServer(t, "good-coder", http.StatusOK, nil)
+	hosted := &ResolvedBackend{Source: "openrouter-keychain", Backend: "openrouter", Endpoint: openRouterEndpoint, Model: "vendor/free-coder:free", Window: 131072}
+	det := localDetection{Servers: []localServer{{Spec: localServerSpec{Kind: kindOpenAI, Root: good}, Models: []localModel{{ID: "good-coder"}}}}}
+	offer := localOffer{Spec: det.Servers[0].Spec, BaseModel: "good-coder", Model: "good-coder"}
+	det.Offer = &offer
+
+	lines := plainLines(newServerPicker(det, mediumTier(), hosted))
+	if !strings.HasPrefix(lines[0], "> openrouter.ai") || !strings.Contains(lines[0], "vendor/free-coder:free") ||
+		!strings.Contains(lines[0], "128k") || !strings.Contains(lines[0], "recommended · hosted") {
+		t.Errorf("first row = %q", lines[0])
+	}
+	if !strings.Contains(lines[1], "best found") || strings.Contains(lines[1], "recommended") {
+		t.Errorf("second row = %q", lines[1])
+	}
+
+	for _, tt := range []struct {
+		name, needle, wantModel string
+	}{
+		{"enter keeps openrouter", "openrouter.ai", "vendor/free-coder:free"},
+		{"a server instead", "good-coder", "good-coder"},
+		{"esc keeps openrouter", "", "vendor/free-coder:free"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sp := &scriptedPicker{needles: []string{tt.needle}}
+			var out strings.Builder
+			stage := localServerStage{Detection: det, Interactive: true, Out: &out, Client: &http.Client{}, Tier: mediumTier(), Picker: sp.open, Hosted: hosted}
+			rb, ok := stage.Probe()
+			if !ok || rb.Model != tt.wantModel {
+				t.Errorf("seated %v %+v, want %s; out %q", ok, rb, tt.wantModel, out.String())
+			}
+		})
+	}
+}
+
+// TestBootstrapRunPickerOffersKeyAsRow drives the whole first run: with a
+// key and a server, the key does not win before the picker shows; the pick
+// is what gets saved.
+func TestBootstrapRunPickerOffersKeyAsRow(t *testing.T) {
+	withRealSmoke(t)
+	cfgPath := isolateBootstrap(t)
+	good := chatServer(t, "good-coder", http.StatusOK, nil)
+	sp := &scriptedPicker{needles: []string{"good-coder"}}
+	var out, errOut strings.Builder
+	rb, outcome := bootstrapRun{
+		Interactive: true, In: strings.NewReader(""), Out: &out, Err: &errOut, ConfigPath: cfgPath,
+		Specs: []localServerSpec{{Kind: kindAuto, Root: good}}, Tier: mediumTier(),
+		Key: fixedKeyProbe{"openrouter-keychain"}, Client: &http.Client{}, Picker: sp.open,
+	}.run()
+	if outcome != outcomePersisted || rb.Model != "good-coder" {
+		t.Fatalf("outcome %v %+v; out %q err %q", outcome, rb, out.String(), errOut.String())
+	}
+	if len(sp.screens) != 1 || !strings.Contains(sp.screens[0][0], "openrouter.ai") {
+		t.Errorf("screens = %q, want OpenRouter as the first row", sp.screens)
+	}
+	if !strings.Contains(out.String(), "cortex: using good-coder at "+good+"/v1") {
+		t.Errorf("out = %q", out.String())
+	}
+}
+
+type fixedKeyProbe struct{ source string }
+
+func (f fixedKeyProbe) Probe() (string, bool) { return f.source, true }

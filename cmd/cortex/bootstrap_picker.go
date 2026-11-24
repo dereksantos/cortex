@@ -48,9 +48,10 @@ const maxModelColumn = 36
 // serverRow is one picker row: a model on a server, or a server that needs
 // a key (keyRow), or a server with nothing usable (empty model ID).
 type serverRow struct {
-	server int // index into the detection's Servers
+	server int // index into the detection's Servers; -1 for the hosted row
 	model  localModel
 	keyRow bool
+	hosted bool // the OpenRouter row (a key is already set up)
 
 	host, where, name, ctx, size, status string
 	statusRole                           style.Role
@@ -66,10 +67,11 @@ type serverPicker struct {
 	accepted bool
 }
 
-// newServerPicker lays out det: the recommended server first (its top model
-// is the opening row, so Enter alone takes the recommendation), then every
+// newServerPicker lays out det: the recommended option first (so Enter alone
+// takes it) — OpenRouter when hosted is set (a key is already set up, which
+// setup has always used first), else the best tested server — then every
 // other server in discovery order.
-func newServerPicker(det localDetection, tier ModelSuggestion) *serverPicker {
+func newServerPicker(det localDetection, tier ModelSuggestion, hosted *ResolvedBackend) *serverPicker {
 	order := make([]int, 0, len(det.Servers))
 	rec := -1
 	if o := det.Offer; o != nil {
@@ -87,6 +89,13 @@ func newServerPicker(det localDetection, tier ModelSuggestion) *serverPicker {
 	}
 
 	var rows []serverRow
+	if hosted != nil {
+		rows = append(rows, serverRow{
+			server: -1, hosted: true, group: -1,
+			host: "openrouter.ai", where: "OpenRouter", name: style.Clip(hosted.Model, maxModelColumn),
+			ctx: windowLabel(hosted.Window), status: "recommended · hosted", statusRole: style.Accent,
+		})
+	}
 	for g, i := range order {
 		s := det.Servers[i]
 		base := serverRow{server: i, group: g, host: hostColumn(s.Spec), where: serverColumn(s.Spec)}
@@ -125,7 +134,11 @@ func newServerPicker(det localDetection, tier ModelSuggestion) *serverPicker {
 			var st []string
 			r.statusRole = style.Dim
 			if i == rec && j == 0 {
-				st = append(st, "recommended")
+				if hosted == nil {
+					st = append(st, "recommended")
+				} else {
+					st = append(st, "best found")
+				}
 				r.statusRole = style.Accent
 			}
 			if res, ok := det.Tested[smokeKey(s.Spec.Root, m.ID)]; ok {
@@ -149,8 +162,12 @@ func newServerPicker(det localDetection, tier ModelSuggestion) *serverPicker {
 			rows = append(rows, r)
 		}
 	}
-	title := fmt.Sprintf("model servers · %d checked in %.1fs · enter uses a model or adds a key · esc skips · remote servers get your prompts and code",
-		det.Checked, det.Took.Seconds())
+	esc := "esc skips"
+	if hosted != nil {
+		esc = "esc keeps OpenRouter (your key is set up)"
+	}
+	title := fmt.Sprintf("model servers · %d checked in %.1fs · enter uses a model or adds a key · %s · remote servers get your prompts and code",
+		det.Checked, det.Took.Seconds(), esc)
 	return &serverPicker{title: title, rows: rows}
 }
 
@@ -317,10 +334,11 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return b.rt.RoundTrip(r)
 }
 
-// pickInteractively runs the picker until the user uses a model (returned)
-// or skips (ok false). A pick is tried first (unless it already passed);
-// a failure is printed and the picker reopens with the row marked.
-func (s localServerStage) pickInteractively() (localOffer, bool) {
+// pickInteractively runs the picker until the user uses a model (returned),
+// picks the hosted row (useHosted), or skips (ok false). A pick is tried
+// first (unless it already passed); a failure is printed and the picker
+// reopens with the row marked.
+func (s localServerStage) pickInteractively() (o localOffer, useHosted, ok bool) {
 	ctx := context.Background()
 	det := s.Detection
 	if det.Tested == nil {
@@ -328,14 +346,19 @@ func (s localServerStage) pickInteractively() (localOffer, bool) {
 	}
 	det.Servers = append([]localServer(nil), det.Servers...)
 	for {
-		v := newServerPicker(det, s.Tier)
+		v := newServerPicker(det, s.Tier, s.Hosted)
 		if err := s.Picker(v); err != nil || !v.Accepted() {
-			fmt.Fprintln(s.Out, "Skipped the model servers found.")
-			return localOffer{}, false
+			if s.Hosted == nil {
+				fmt.Fprintln(s.Out, "Skipped the model servers found.")
+			}
+			return localOffer{}, false, false
 		}
-		row, ok := v.SelectedRow()
-		if !ok {
+		row, picked := v.SelectedRow()
+		if !picked {
 			continue
+		}
+		if row.hosted {
+			return localOffer{}, true, false
 		}
 		srv := &det.Servers[row.server]
 		client := keyedClient(s.Client, srv.Key)
@@ -344,8 +367,8 @@ func (s localServerStage) pickInteractively() (localOffer, bool) {
 			if key == "" {
 				continue
 			}
-			keyed, ok := fingerprintServer(ctx, keyedClient(s.Client, key), srv.Spec)
-			if !ok || keyed.NeedsKey {
+			keyed, found := fingerprintServer(ctx, keyedClient(s.Client, key), srv.Spec)
+			if !found || keyed.NeedsKey {
 				fmt.Fprintf(s.Out, "%s refused that key.\n", srv.Spec.where())
 				continue
 			}
@@ -360,13 +383,14 @@ func (s localServerStage) pickInteractively() (localOffer, bool) {
 		}
 		one := *srv
 		one.Models = []localModel{row.model}
-		o, ok := offerFor(ctx, client, one, s.Tier)
+		offer, usable := offerFor(ctx, client, one, s.Tier)
 		k := smokeKey(srv.Spec.Root, row.model.ID)
-		if !ok {
+		if !usable {
 			det.Tested[k] = smokeResult{Err: "can't call tools"}
 			fmt.Fprintf(s.Out, "%s on %s can't be used: Cortex needs a chat model that can call tools.\n", row.model.ID, srv.Spec.where())
 			continue
 		}
+		o = offer
 		o.Key = srv.Key
 		if res, done := det.Tested[k]; !done || !res.OK {
 			fmt.Fprintf(s.Out, "cortex: trying %s on %s…\n", o.BaseModel, o.Spec.where())
@@ -381,7 +405,7 @@ func (s localServerStage) pickInteractively() (localOffer, bool) {
 		if o.Spec.Remote {
 			fmt.Fprintf(s.Out, "cortex: using %s at %s; your prompts and code will be sent to it.\n", o.Spec.where(), o.Spec.Root)
 		}
-		return o, true
+		return o, false, true
 	}
 }
 
