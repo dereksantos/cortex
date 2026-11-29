@@ -89,20 +89,22 @@ func recvType(e ast.Expr) string {
 // column-0 patterns. Precision isn't critical: a section just needs to begin at a
 // plausible unit start. Go is absent (it uses the AST path).
 var declRe = map[string]*regexp.Regexp{
-	"py":   regexp.MustCompile(`^(def |class |async def |@\w)`),
-	"js":   regexp.MustCompile(`^(export |function|class|const|let|var|async function)\b`),
-	"ts":   regexp.MustCompile(`^(export |function|class|const|let|var|interface|type|enum|async function)\b`),
-	"rs":   regexp.MustCompile(`^(pub|fn|struct|enum|impl|trait|mod|macro_rules!)\b`),
-	"java": regexp.MustCompile(`^\s*(public|private|protected|static|class|interface|enum|@)\w`),
-	"c":    regexp.MustCompile(`^[A-Za-z_].*[A-Za-z0-9_]\s*\(`),
-	"rb":   regexp.MustCompile(`^(def |class |module )`),
-	"sh":   regexp.MustCompile(`^(function\b|\w+\s*\(\)\s*\{)`),
-	"sql":  regexp.MustCompile(`(?i)^(create|alter|insert|drop)\b`),
-	"tf":   regexp.MustCompile(`^(resource|module|variable|output|provider|data|locals|terraform)\b`),
-	"md":   regexp.MustCompile(`^#{1,6}\s`),
-	"toml": regexp.MustCompile(`^\[`),
-	"ini":  regexp.MustCompile(`^\[`),
-	"yaml": regexp.MustCompile(`^[A-Za-z_][\w-]*:`),
+	"py":    regexp.MustCompile(`^(def |class |async def |@\w)`),
+	"js":    regexp.MustCompile(`^(export |function|class|const|let|var|async function)\b`),
+	"ts":    regexp.MustCompile(`^(export |function|class|const|let|var|interface|type|enum|async function)\b`),
+	"rs":    regexp.MustCompile(`^(pub|fn|struct|enum|impl|trait|mod|macro_rules!)\b`),
+	"java":  regexp.MustCompile(`^\s*(public|private|protected|static|class|interface|enum|@)\w`),
+	"c":     regexp.MustCompile(`^[A-Za-z_].*[A-Za-z0-9_]\s*\(`),
+	"rb":    regexp.MustCompile(`^(def |class |module )`),
+	"kt":    regexp.MustCompile(`^((private|internal|public|protected|data|sealed|open|abstract|inner|enum|annotation|override|suspend|inline|operator|infix|tailrec|external|const|lateinit|companion|final)\s+)*(fun|class|object|interface)\b`),
+	"swift": regexp.MustCompile(`^((public|private|internal|fileprivate|open|final|static|class|override|mutating|nonmutating|required|convenience|indirect|lazy|dynamic)\s+)*(func|class|struct|enum|protocol|extension|actor)\b`),
+	"sh":    regexp.MustCompile(`^(function\b|\w+\s*\(\)\s*\{)`),
+	"sql":   regexp.MustCompile(`(?i)^(create|alter|insert|drop)\b`),
+	"tf":    regexp.MustCompile(`^(resource|module|variable|output|provider|data|locals|terraform)\b`),
+	"md":    regexp.MustCompile(`^#{1,6}\s`),
+	"toml":  regexp.MustCompile(`^\[`),
+	"ini":   regexp.MustCompile(`^\[`),
+	"yaml":  regexp.MustCompile(`^[A-Za-z_][\w-]*:`),
 }
 
 // regexUnits sections a non-Go file: a declaration/heading regex when the format
@@ -255,6 +257,10 @@ func fileLang(path string) string {
 		return "c"
 	case "rb":
 		return "rb"
+	case "kt", "kts":
+		return "kt"
+	case "swift":
+		return "swift"
 	case "sh", "bash", "zsh":
 		return "sh"
 	case "sql":
