@@ -328,6 +328,30 @@ func knownSubcommand(word string) bool {
 	}
 }
 
+// subcommandUsage returns the usageLines entries for one subcommand: every
+// line whose second word is sub (`project` has two: the registry line and
+// `project trust`). ok is false when no line documents sub.
+func subcommandUsage(sub string) (lines []string, ok bool) {
+	for _, line := range usageLines {
+		if f := strings.Fields(line); len(f) >= 2 && f[0] == "cortex" && f[1] == sub {
+			lines = append(lines, line)
+		}
+	}
+	return lines, len(lines) > 0
+}
+
+// wantsSubcommandHelp reports whether args (os.Args[1:]) is `<subcommand>
+// --help` or `<subcommand> -h` for a subcommand documented in usageLines.
+// Issue #263: without this, `cortex turn --help` ran a model turn and
+// `cortex study --help` studied a path named "--help".
+func wantsSubcommandHelp(args []string) bool {
+	if len(args) < 2 || (args[1] != "--help" && args[1] != "-h") {
+		return false
+	}
+	_, ok := subcommandUsage(args[0])
+	return ok
+}
+
 // printUsageTo writes the usage body to w. `cortex --help` passes stdout; the
 // unknown-command guard (issue #262) passes stderr, so a typo lands as an
 // error a caller would not mistake for normal output. Color follows the
@@ -376,6 +400,16 @@ func main() {
 		}
 	}
 	os.Args = args
+
+	// `cortex <subcommand> --help` / `-h` prints that subcommand's usage
+	// line(s) to stdout and exits 0, before any subcommand runs (issue #263).
+	if wantsSubcommandHelp(os.Args[1:]) {
+		lines, _ := subcommandUsage(os.Args[1])
+		for _, line := range lines {
+			fmt.Println(line)
+		}
+		os.Exit(0)
+	}
 
 	// `cortex --version` / `cortex version` prints the same string the REPL
 	// banner shows (display.go) and exits 0 — the standard "how do I check
