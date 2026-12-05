@@ -96,6 +96,7 @@ var declRe = map[string]*regexp.Regexp{
 	"java": regexp.MustCompile(`^\s*(public|private|protected|static|class|interface|enum|@)\w`),
 	"c":    regexp.MustCompile(`^[A-Za-z_].*[A-Za-z0-9_]\s*\(`),
 	"rb":   regexp.MustCompile(`^(def |class |module )`),
+	"php":  regexp.MustCompile(`^\s*(#\[.*?\]\s*)*((public|private|protected|static|abstract|final|readonly)\s+)*(function\s+&?\w|(class|interface|trait|enum)\s+\w)`),
 	"sh":   regexp.MustCompile(`^(function\b|\w+\s*\(\)\s*\{)`),
 	"sql":  regexp.MustCompile(`(?i)^(create|alter|insert|drop)\b`),
 	"tf":   regexp.MustCompile(`^(resource|module|variable|output|provider|data|locals|terraform)\b`),
@@ -255,6 +256,8 @@ func fileLang(path string) string {
 		return "c"
 	case "rb":
 		return "rb"
+	case "php":
+		return "php"
 	case "sh", "bash", "zsh":
 		return "sh"
 	case "sql":
