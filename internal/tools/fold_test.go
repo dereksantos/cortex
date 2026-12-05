@@ -43,7 +43,7 @@ func TestFoldRuns(t *testing.T) {
 			call("outline(pkg)", nil)
 			call("read_file(a.go)", nil)
 			call("bash(ls)", nil)
-		}, []string{"outline pkg · read a.go", "bash     ls  2 lines, 4 B"}},
+		}, []string{"outline pkg · read a.go", "bash     ls  2 lines, 4 B", "  a", "  b"}},
 		{"nested calls never fold", func() {
 			printToolAction(loud{}, "study(pkg, goal)")
 			flushAction()
