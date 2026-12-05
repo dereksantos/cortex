@@ -234,12 +234,31 @@ func finishCall(d time.Duration, out string, err error) {
 			run = takeFold()
 		}
 	}
+
+	// Compute the result before attaching the output head: callResult
+	// checks p.extra to decide whether to summarize, and the head goes
+	// into p.extra.
+	var result string
+	if p != nil && !held && !over {
+		result = callResult(p, d, out, err)
+	}
+
+	// Attach a bounded head of multi-line output under the call's line for
+	// top-level calls with no diff and no error — the scrollback shows what
+	// came back, not just its shape. Nested (subagent) calls keep their
+	// one-line summary: the subagent block is already compact by design.
+	if p != nil && !held && !over && err == nil && len(p.extra) == 0 && p.result == "" && len(nest.frames) == 0 {
+		if head := renderOutputHead(out, p.indent); head != nil {
+			p.extra = head
+		}
+	}
+
 	nest.mu.Unlock()
 	if p == nil || over || held || p.printed {
 		return
 	}
 	printFold(run) // a read-only run before this call lands above it
-	printPending(p, callResult(p, d, out, err), err != nil)
+	printPending(p, result, err != nil)
 }
 
 // callResult is the right-hand column for a finished call: the tool's own
@@ -308,6 +327,37 @@ func subagentAction(name, path, goal string) string {
 		return fmt.Sprintf("%s(%s, %s)", name, path, style.Clip(g, 48))
 	}
 	return fmt.Sprintf("%s(%s)", name, path)
+}
+
+// outputHeadLines bounds how many lines of a multi-line tool result print
+// under the call's line in the scrollback. Past this, the rest is elided with
+// a count. Eight is enough to read the shape of a short result without
+// flooding the scrollback.
+const outputHeadLines = 8
+
+// renderOutputHead renders the first outputHeadLines lines of out as dim,
+// indented rows for the scrollback, with a "… N more lines" elision note when
+// the output is longer. Returns nil when there is nothing to show (single
+// line, empty, or inside a subagent).
+func renderOutputHead(out string, indent string) []string {
+	if richRenderDisabled {
+		return nil
+	}
+	lines := splitLines(strings.TrimRight(out, "\n"))
+	if len(lines) <= 1 {
+		return nil
+	}
+	prefix := gutterPad + indent + "  "
+	width := style.ContentWidth()
+	var result []string
+	for i, l := range lines {
+		if i >= outputHeadLines {
+			result = append(result, style.Paint(truncatePlain(prefix+fmt.Sprintf("… %d more lines", len(lines)-outputHeadLines), width), style.Dim))
+			break
+		}
+		result = append(result, style.Paint(truncatePlain(prefix+sanitize(l), width), style.Dim))
+	}
+	return result
 }
 
 // summarizeResult reduces a tool result to the one line printed beside its

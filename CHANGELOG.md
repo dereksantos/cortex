@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Tool output visibility: a top-level call with multi-line output now shows
+  the first 8 lines dimmed under its line in the scrollback, with a
+  `… N more lines` elision note for the rest. Previously only the shape
+  summary ("25 lines, 1017 B") was shown. Nested (subagent) calls, errors,
+  and diff-bearing calls are unchanged.
+
 ## [0.4.1] - 2026-10-12
 
 ### Fixed

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dereksantos/cortex/internal/style"
 )
 
 // subDeps is headlessDeps with a working subagent seam: RunSubagent runs the
@@ -248,6 +250,139 @@ func TestSummarizeResult(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRenderOutputHead(t *testing.T) {
+	tests := []struct {
+		name string
+		out  string
+		want []string // nil means no head is rendered
+	}{
+		{name: "single line returns nil", out: "one line\n", want: nil},
+		{name: "empty returns nil", out: "", want: nil},
+		{name: "two lines render both", out: "a\nb\n", want: []string{"a", "b"}},
+		{name: "caps at outputHeadLines", out: strings.Repeat("x\n", 20), want: append(
+			[]string{"x", "x", "x", "x", "x", "x", "x", "x"},
+			fmt.Sprintf("… %d more lines", 20-outputHeadLines),
+		)},
+		{name: "exactly outputHeadLines renders all", out: strings.Repeat("y\n", outputHeadLines), want: []string{"y", "y", "y", "y", "y", "y", "y", "y"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			style.ForceColor(false)
+			got := renderOutputHead(tt.out, "")
+			if tt.want == nil {
+				if got != nil {
+					t.Errorf("want nil, got %v", got)
+				}
+				return
+			}
+			if len(got) != len(tt.want) {
+				t.Fatalf("want %d lines, got %d: %v", len(tt.want), len(got), got)
+			}
+			for i, w := range tt.want {
+				// Strip the gutter + indent prefix (gutterPad + "  ") for comparison.
+				prefix := gutterPad + "  "
+				stripped := strings.TrimPrefix(strip(got[i]), prefix)
+				if stripped != w {
+					t.Errorf("line %d: got %q, want %q", i, stripped, w)
+				}
+			}
+		})
+	}
+}
+
+func TestOutputHeadUnderToolLine(t *testing.T) {
+	t.Run("top-level multi-line output prints under the line", func(t *testing.T) {
+		resetNesting(t)
+		style.ForceColor(false)
+		style.TermWidth = func() int { return 0 }
+		out := captureStdout(t, func() {
+			printToolAction(loud{}, "bash(echo hi)")
+			finishCall(time.Millisecond, "hello\nworld\n", nil)
+		})
+		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		// Should be: tool line + 2 output head lines
+		if len(lines) != 3 {
+			t.Fatalf("want 3 lines, got %d:\n%s", len(lines), out)
+		}
+		if !strings.Contains(lines[0], "bash") {
+			t.Errorf("first line should be the tool line: %q", lines[0])
+		}
+		if !strings.Contains(lines[0], "2 lines") {
+			t.Errorf("tool line should carry the shape summary: %q", lines[0])
+		}
+		if !strings.Contains(strip(lines[1]), "hello") {
+			t.Errorf("second line should be output head: %q", lines[1])
+		}
+		if !strings.Contains(strip(lines[2]), "world") {
+			t.Errorf("third line should be output head: %q", lines[2])
+		}
+	})
+
+	t.Run("single-line output prints no head", func(t *testing.T) {
+		resetNesting(t)
+		style.ForceColor(false)
+		style.TermWidth = func() int { return 0 }
+		out := captureStdout(t, func() {
+			printToolAction(loud{}, "bash(pwd)")
+			finishCall(time.Millisecond, "/some/path\n", nil)
+		})
+		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		if len(lines) != 1 {
+			t.Fatalf("want 1 line, got %d:\n%s", len(lines), out)
+		}
+	})
+
+	t.Run("error output prints no head", func(t *testing.T) {
+		resetNesting(t)
+		style.ForceColor(false)
+		style.TermWidth = func() int { return 0 }
+		out := captureStdout(t, func() {
+			printToolAction(loud{}, "bash(false)")
+			finishCall(time.Millisecond, "partial output\nmore\n", fmt.Errorf("exit status 1"))
+		})
+		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		if len(lines) != 1 {
+			t.Fatalf("want 1 line (error, no head), got %d:\n%s", len(lines), out)
+		}
+	})
+
+	t.Run("nested calls print no head", func(t *testing.T) {
+		resetNesting(t)
+		style.ForceColor(false)
+		style.TermWidth = func() int { return 0 }
+		out := captureStdout(t, func() {
+			printToolAction(loud{}, "study(pkg, goal)")
+			flushAction()
+			pushNest("study")
+			beginNestedCall()
+			printToolAction(loud{}, "bash(ls)")
+			finishCall(time.Millisecond, "file1\nfile2\nfile3\n", nil)
+			popNest()
+		})
+		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		// study line + bash line (no head for nested)
+		if len(lines) != 2 {
+			t.Fatalf("want 2 lines (no nested head), got %d:\n%s", len(lines), out)
+		}
+	})
+
+	t.Run("diff-bearing call prints no head", func(t *testing.T) {
+		resetNesting(t)
+		style.ForceColor(false)
+		style.TermWidth = func() int { return 0 }
+		out := captureStdout(t, func() {
+			printToolAction(loud{}, "edit_file(a.go)")
+			setPendingResult("+1 -1")
+			finishCall(time.Millisecond, "edited a.go\n", nil)
+		})
+		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		// Just the tool line (single-line output anyway, but also has a result)
+		if len(lines) != 1 {
+			t.Fatalf("want 1 line, got %d:\n%s", len(lines), out)
+		}
+	})
 }
 
 func TestFmtElapsed(t *testing.T) {

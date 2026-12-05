@@ -261,16 +261,19 @@ already carries its own seconds tick (the thinking indicator), the
 turn-elapsed segment is dropped so the row never shows two disagreeing
 counters. When the row exceeds the available width it trims right to left —
 cost drops first, then the token counts, then the context fill — with the
-model name kept last. Two things print
+model name kept last. Three things print
 *under* a tool line, both plain-text by the same rule (`+`/`-`,
 indentation, and color only — no connectors or box-drawing):
 `edit_file`/`write_file` render the change as a bounded unified diff
 (`internal/tools/diff.go` — collapsed context, capped height, `… N more
-lines` for the rest), and a subagent's own calls (`study`, `agent`) nest
+lines` for the rest), a top-level call with multi-line output shows the
+first 8 lines of that output dimmed under the line (`renderOutputHead`
+in `internal/tools/nesting.go` — capped at 8, with a `… N more lines`
+elision note), and a subagent's own calls (`study`, `agent`) nest
 two spaces per depth between the parent's action line and a closing
 `<name> done: N calls, …` line, each announced once on completion with
 its elapsed time and a one-line result summary
-(`internal/tools/nesting.go`). Both honor the existing degradation
+(`internal/tools/nesting.go`). All three honor the existing degradation
 paths: `deps.Quiet()`, `NO_COLOR`, `CORTEX_LOOP_RENDER=0`, and a non-TTY
 stdout (no width, so no clipping).
 
