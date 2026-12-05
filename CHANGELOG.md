@@ -42,6 +42,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The shell-risk classifier accepts a verdict followed by a stray closing
   brace.
 - Shell completion keeps file names and registers when sourced.
+- Tool output visibility: a top-level call with multi-line output now shows
+  that output in full, dimmed under its line in the scrollback (a 1,000-line
+  backstop ends in a `… N more lines` note). Previously only the shape
+  summary ("25 lines, 1017 B") was shown. Nested (subagent) calls, errors,
+  and diff-bearing calls are unchanged.
 
 ## [0.4.1] - 2026-10-12
 
