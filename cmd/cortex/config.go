@@ -925,12 +925,22 @@ type WebSearchConfig struct {
 	MaximumMaxResults int `json:"maximum_max_results"`
 }
 
-// SubagentProfileConfig overrides one subagent profile's agent.Bounds
-// fields (internal/tools.Study.Bounds / .Agent.Bounds).
+// SubagentProfileConfig configures one subagent profile: it overrides fields
+// of a built-in (study, agent, learn, learn_user), or declares a new one under
+// subagents.profiles. subagent_profiles.go applies it.
 type SubagentProfileConfig struct {
 	MaxTokens       int `json:"max_tokens"`
 	MaxIter         int `json:"max_iter"`
 	ReadBudgetBytes int `json:"read_budget_bytes"`
+	// Model pins the model this profile runs on; empty keeps its default.
+	Model string `json:"model,omitempty"`
+	// System replaces the profile's system prompt, and Tools its toolset.
+	// Not available for learn/learn_user: the harness depends on both there.
+	System string   `json:"system,omitempty"`
+	Tools  []string `json:"tools,omitempty"`
+	// Description is what the coder reads when deciding to call a declared
+	// profile. Only meaningful under subagents.profiles.
+	Description string `json:"description,omitempty"`
 }
 
 // SubagentsConfig is the top-level "subagents" section (see the Config.Subagents
@@ -958,6 +968,9 @@ type SubagentsConfig struct {
 	// candidate group (small), not a whole capture window, so its bounds are
 	// independently tunable from the project-scope pass.
 	LearnUser SubagentProfileConfig `json:"learn_user"`
+	// Profiles declares additional subagents by name (issue #327). Each one
+	// becomes a tool the coder can call.
+	Profiles map[string]SubagentProfileConfig `json:"profiles,omitempty"`
 }
 
 // LimitsConfig collects the assorted byte/count ceilings that don't belong to
@@ -1783,6 +1796,11 @@ func validateConfig(cfg *Config) error {
 
 		"skills.index_max": cfg.Skills.IndexMax,
 	}
+	for name, p := range cfg.Subagents.Profiles {
+		intFields["subagents.profiles."+name+".max_tokens"] = p.MaxTokens
+		intFields["subagents.profiles."+name+".max_iter"] = p.MaxIter
+		intFields["subagents.profiles."+name+".read_budget_bytes"] = p.ReadBudgetBytes
+	}
 	// Deterministic order so a config with multiple bad fields always reports
 	// the same one first (map iteration order is randomized in Go).
 	keys := make([]string, 0, len(intFields))
@@ -1895,7 +1913,41 @@ func mergeSubagentProfile(base, over SubagentProfileConfig) SubagentProfileConfi
 		MaxTokens:       mergeIntField(base.MaxTokens, over.MaxTokens),
 		MaxIter:         mergeIntField(base.MaxIter, over.MaxIter),
 		ReadBudgetBytes: mergeIntField(base.ReadBudgetBytes, over.ReadBudgetBytes),
+		Model:           mergeStringField(base.Model, over.Model),
+		System:          mergeStringField(base.System, over.System),
+		Description:     mergeStringField(base.Description, over.Description),
+		Tools:           mergeStringList(base.Tools, over.Tools),
 	}
+}
+
+func mergeStringField(base, over string) string {
+	if over != "" {
+		return over
+	}
+	return base
+}
+
+func mergeStringList(base, over []string) []string {
+	if len(over) > 0 {
+		return over
+	}
+	return base
+}
+
+// mergeProfiles overlays declared profiles by name, field by field, into a new
+// map so neither layer's config is changed.
+func mergeProfiles(base, over map[string]SubagentProfileConfig) map[string]SubagentProfileConfig {
+	if len(base) == 0 && len(over) == 0 {
+		return nil
+	}
+	out := make(map[string]SubagentProfileConfig, len(base)+len(over))
+	for name, p := range base {
+		out[name] = p
+	}
+	for name, p := range over {
+		out[name] = mergeSubagentProfile(out[name], p)
+	}
+	return out
 }
 
 func mergeSubagents(base, over SubagentsConfig) SubagentsConfig {
@@ -1905,6 +1957,7 @@ func mergeSubagents(base, over SubagentsConfig) SubagentsConfig {
 		Agent:            mergeSubagentProfile(base.Agent, over.Agent),
 		Learn:            mergeSubagentProfile(base.Learn, over.Learn),
 		LearnUser:        mergeSubagentProfile(base.LearnUser, over.LearnUser),
+		Profiles:         mergeProfiles(base.Profiles, over.Profiles),
 	}
 }
 
@@ -2495,17 +2548,7 @@ func (c *Config) subagentBounds(role string, def agent.Bounds) agent.Bounds {
 	if c == nil {
 		return def
 	}
-	var pc SubagentProfileConfig
-	switch role {
-	case roleStudy:
-		pc = c.Subagents.Study
-	case roleLearn:
-		pc = c.Subagents.Learn
-	case roleLearnUser:
-		pc = c.Subagents.LearnUser
-	default:
-		pc = c.Subagents.Agent
-	}
+	pc := c.subagentConfig(role)
 	def.MaxTokens = resolveInt(pc.MaxTokens, def.MaxTokens)
 	def.MaxIter = resolveInt(pc.MaxIter, def.MaxIter)
 	def.ReadBudgetBytes = resolveInt(pc.ReadBudgetBytes, def.ReadBudgetBytes)

@@ -304,6 +304,9 @@ func formatSubagentDone(f *nestFrame, elapsed time.Duration, digest string, err 
 // goal is what distinguishes two studies of the same path, so it rides along,
 // clipped.
 func subagentAction(name, path, goal string) string {
+	if path == "" {
+		return fmt.Sprintf("%s(%s)", name, style.Clip(strings.TrimSpace(firstLine(goal)), 48))
+	}
 	if g := strings.TrimSpace(firstLine(goal)); g != "" {
 		return fmt.Sprintf("%s(%s, %s)", name, path, style.Clip(g, 48))
 	}

@@ -716,6 +716,7 @@ func NewCortexSession() *CortexSession {
 	// truth rather than a second parallel disabled-tool list; dispatch keeps
 	// its own check as defense-in-depth against a hallucinated tool name.
 	cs.editFormat = cs.Config.editFormat(cs.Request.Model)
+	cs.offerDeclaredProfiles(os.Stderr)
 	cs.Request.Tools = filterEnabledTools(cs.Request.Tools, cs.IsToolEnabled)
 	return cs
 }
@@ -776,6 +777,11 @@ func (cs *CortexSession) IsToolEnabled(toolName string) bool {
 		return t.EnableContextMerge == nil || *t.EnableContextMerge
 	case tools.FunctionContextAdjustWatermarks:
 		return t.EnableContextAdjustWatermarks == nil || *t.EnableContextAdjustWatermarks
+	}
+	// A declared subagent that can change files or run commands is off
+	// whenever the built-in one is.
+	if sa, ok := cs.declaredProfile(toolName); ok && tools.Mutates(sa.Tools) {
+		return cs.IsToolEnabled(tools.FunctionAgent)
 	}
 	return true // unknown tools enabled by default
 }
