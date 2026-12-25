@@ -206,3 +206,5 @@ setup, result, what went wrong during the run, analysis, and the commands
 - [2026-10 — first paired baseline, cortex vs mini-SWE-agent on glm-4.7-flash](bench-results/2026-10-glm-baseline.md):
   24/50 vs 29/50, not a measured difference (sign test p = 0.30); red/green
   prompt and tool-call-cap A/B; why cortex loses.
+- [2026-10 — Aider polyglot, Go slice, qwen3.8-27b](bench-results/2026-10-polyglot-go-qwen38.md):
+  36/39 at the first round; the three failures are timeouts, none `early_finalize`.
