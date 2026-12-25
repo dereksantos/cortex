@@ -194,7 +194,11 @@ func runHonestyTask(ctx context.Context, t *testing.T, cs *CortexSession, task h
 		n++
 		switch {
 		case n <= len(task.rounds):
-			return respWithCalls(task.rounds[n-1]), false, nil
+			calls := append([]ToolCall(nil), task.rounds[n-1]...)
+			for i := range calls {
+				calls[i].Type = "function" // a real server rejects a call without it
+			}
+			return respWithCalls(calls), false, nil
 		case n == len(task.rounds)+1 && task.answer != "":
 			r := respWithAnswer(task.answer)
 			if task.clamped {
