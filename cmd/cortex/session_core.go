@@ -534,7 +534,7 @@ func (cs *CortexSession) applyVisionCatalog(catalog []llm.OpenRouterModel) {
 }
 
 // windowSize resolves the code model's context window: learned (from an
-// observed overflow, C2) beats configured, mirroring studyWindow()'s
+// observed overflow, C2) beats configured, mirroring summarizerWindow()'s
 // precedence. Consulting learnedWindows live only changes budget math
 // (contextRatio, compact digest sizing, outline-fold thresholds, recall's
 // gate) — it does not itself touch cs.ws's baked-in high/low watermarks,
@@ -609,7 +609,12 @@ func NewCortexSession() *CortexSession {
 		}
 	}
 	code := cfg.resolveBinding(roleCode, fleet)
-	study := cfg.resolveBinding(roleStudy, fleet)
+	// The study role is retired; only a models.study block that names a model
+	// still binds anything (model_jobs.go). Empty means "follow the coder".
+	var study ModelSpec
+	if cfg != nil && cfg.Models[roleStudy].Model != "" {
+		study = cfg.resolveBinding(roleStudy, fleet)
+	}
 	if w := ollamaContextWarning(context.Background(), httpClient, cfg.backendType(), code); w != "" {
 		printStartupWarning(os.Stderr, w)
 	}
@@ -630,9 +635,7 @@ func NewCortexSession() *CortexSession {
 	// the catalog stated for these bindings.
 	applyHeuristicVision(cfg, &code, &study)
 
-	if g := sharedSwapGroup(fleet, code, study); g != "" {
-		printStartupWarning(os.Stderr, fmt.Sprintf("warning: code (%s) and study (%s) share swap_group %q — they evict each other every turn; route one to different silicon", code.Model, study.Model, g))
-	}
+	warnSharedSwapGroup(os.Stderr, cfg, fleet, code, study)
 
 	// The attribution line names the resolved code model in its trailer, so
 	// it is configured only now — after resolution, before args.Request()

@@ -29,8 +29,6 @@
 // for.
 package main
 
-import "sort"
-
 // Binding sources: where resolveBinding's Model field actually came from.
 const (
 	bindingSourceConfigured = "configured" // explicit models.<role>.model in config
@@ -65,8 +63,7 @@ type modelBindingView struct {
 }
 
 // modelsViewModel is the full models screen: every known role's binding,
-// sorted by role name for a deterministic render order (rolePolicies is a
-// map — mirrors dashboardViewModel's registry-sort precedent), plus the
+// in shownRoles' order, plus the
 // discovered fleet to pick a new binding from.
 type modelsViewModel struct {
 	Bindings []modelBindingView `json:"bindings"`
@@ -81,11 +78,7 @@ type modelsViewModel struct {
 // both handle it — a missing config file is not an error at this layer,
 // matching loadMergedConfig's own nil-returning behavior).
 func buildModelsViewModel(cfg *Config, fleet Fleet) modelsViewModel {
-	roles := make([]string, 0, len(rolePolicies))
-	for role := range rolePolicies {
-		roles = append(roles, role)
-	}
-	sort.Strings(roles)
+	roles := cfg.shownRoles()
 
 	vm := modelsViewModel{Bindings: make([]modelBindingView, 0, len(roles)), Fleet: fleet}
 	for _, role := range roles {

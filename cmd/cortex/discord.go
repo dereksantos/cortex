@@ -706,8 +706,7 @@ func (b *discordBot) modelText(channelID, name string) string {
 		return "⚠️ " + err.Error()
 	}
 	if name == "" {
-		return fmt.Sprintf("code:  %s @ %s\nstudy: %s @ %s",
-			ms.cs.Request.Model, ms.cs.Request.BaseURL, ms.cs.Study.Model, ms.cs.Study.Endpoint)
+		return ms.cs.describeBindings()
 	}
 	ms.cs.SetModel(name)
 	return "code model → " + name

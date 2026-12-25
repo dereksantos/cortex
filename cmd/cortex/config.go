@@ -27,12 +27,12 @@ const defaultEndpoint = "http://localhost:4000"
 
 const defaultTemperature = 1.0
 
-// Model roles. The harness routes each kind of work to a model binding.
-// Two are agent roles the user configures — code (the agent) and study
-// (the Study subagent + the summarizer + the shell-risk classifier, all of
-// which build their sub-LLM client from cs.Study and then pin effort off
-// at the call site — tool_deps.go's effortOffKwargs — rather than through a
-// separate role). embed stays parsed-but-reserved for a future semantic
+// Model roles. code (the agent) is the one role a user configures. Every
+// other job — the subagents, the summarizer, the shell-risk classifier — runs
+// on the coder's live model unless subagents.<name>.model says otherwise
+// (model_jobs.go). roleStudy survives as the deprecated models.study block,
+// which still binds the five jobs that used to share it, and as the study
+// subagent's name. embed stays parsed-but-reserved for a future semantic
 // memory_search: CortexSession.resolveEmbedder is the one
 // resolveBinding(roleEmbed, ...) call site outside this file, and nothing
 // calls it yet — memory_search is text-based today.
@@ -51,22 +51,15 @@ const (
 	roleEmbed = "embed"
 	// roleLearn is NOT a models.<role> binding — there is no models.learn
 	// config surface, and it is deliberately absent from rolePolicies below.
-	// The Learn subagent (internal/tools.Learn, docs/learning-loop.md)
-	// always runs on the study role's binding, exactly like Study itself.
-	// This constant exists only so subagentRequest can recognize Learn
-	// alongside roleStudy and skip the coder-inherit override (a background
-	// pass has no live coder request to inherit — see its call site's
-	// comment), and so subagentBounds can resolve subagents.learn bounds
-	// independently of subagents.study. Mirrors tools.Learn.Role's literal
-	// "learn" string the same way roleStudy mirrors tools.FunctionStudy.
+	// It names the Learn subagent (internal/tools.Learn,
+	// docs/learning-loop.md), so subagents.learn resolves independently of
+	// subagents.study. Mirrors tools.Learn.Role's literal "learn" string the
+	// same way roleStudy mirrors tools.FunctionStudy.
 	roleLearn = "learn"
 	// roleLearnUser is LearnUser's role constant (docs/cross-source-learning.md
 	// piece 1's promotion half, cmd/cortex/learn_user.go) — the machine-wide
 	// cross-project promotion pass, mirroring roleLearn exactly: not a
-	// models.<role> binding (LearnUser also runs on the study role's
-	// binding, no coder session to inherit from — a scheduled loop firing
-	// again), just a tag subagentRequest/subagentBounds special-case so
-	// subagents.learn_user resolves independently of subagents.learn.
+	// models.<role> binding, just the name subagents.learn_user resolves by.
 	roleLearnUser = "learn_user"
 )
 
@@ -99,6 +92,14 @@ func warnUnknownRoles(cfg *Config, source string) {
 	if cfg == nil || len(cfg.Models) == 0 {
 		return
 	}
+	if m, ok := cfg.Models[roleStudy]; ok {
+		if m.Model != "" {
+			fmt.Fprintf(os.Stderr, "cortex: %s: models.study is deprecated; it still sets the model for %s. Use subagents.<name>.model, or remove it to run them on the code model\n",
+				source, strings.Join(sharedStudyJobs, ", "))
+		} else {
+			fmt.Fprintf(os.Stderr, "cortex: %s: ignoring models.study: it names no model, and the study role is retired\n", source)
+		}
+	}
 	var unknown []string
 	for role := range cfg.Models {
 		if !knownRole(role) {
@@ -109,7 +110,7 @@ func warnUnknownRoles(cfg *Config, source string) {
 		return
 	}
 	sort.Strings(unknown)
-	fmt.Fprintf(os.Stderr, "cortex: %s: ignoring unknown config role(s) %s; live roles are code, study (embed reserved)\n",
+	fmt.Fprintf(os.Stderr, "cortex: %s: ignoring unknown config role(s) %s; the live role is code (embed reserved)\n",
 		source, strings.Join(unknown, ", "))
 }
 
@@ -173,11 +174,8 @@ type ModelSpec struct {
 	// defaultCompatTimeoutSec). 0 means "not set" — same unset-sentinel
 	// convention as MaxTokens/Window above, so an absent or explicit-0 key
 	// both fall through to the next tier (env, then the historical default).
-	// The coder's live request stamps these from the code role; every
-	// subagent request stamps them from the study role, EXCEPT the agent
-	// profile, which inherits the coder's live values (see
-	// study.go's subagentRequest) — it runs on the coder's model, so it
-	// should run on the coder's transport budget too.
+	// The coder's live request stamps these from the code role, and every
+	// job that runs on the coder's binding inherits them with it.
 	RequestTimeoutSec int `json:"request_timeout_sec,omitempty"`
 	MaxSendAttempts   int `json:"max_send_attempts,omitempty"`
 	RetryBackoffMs    int `json:"retry_backoff_ms,omitempty"`
@@ -941,6 +939,15 @@ type SubagentProfileConfig struct {
 	// Description is what the coder reads when deciding to call a declared
 	// profile. Only meaningful under subagents.profiles.
 	Description string `json:"description,omitempty"`
+	// Thinking sets this profile's reasoning effort, in models.code.thinking's
+	// forms; unset keeps what its model binding carries.
+	Thinking llm.Effort `json:"thinking"`
+}
+
+// ModelJobConfig configures a helper model call that isn't a tool-using
+// subagent. Both always run with reasoning off, so a model is all they take.
+type ModelJobConfig struct {
+	Model string `json:"model,omitempty"`
 }
 
 // SubagentsConfig is the top-level "subagents" section (see the Config.Subagents
@@ -968,6 +975,10 @@ type SubagentsConfig struct {
 	// candidate group (small), not a whole capture window, so its bounds are
 	// independently tunable from the project-scope pass.
 	LearnUser SubagentProfileConfig `json:"learn_user"`
+	// Summarizer condenses compacted history and oversized shell output;
+	// ShellRisk classifies the shell commands the safe path doesn't cover.
+	Summarizer ModelJobConfig `json:"summarizer"`
+	ShellRisk  ModelJobConfig `json:"shell_risk"`
 	// Profiles declares additional subagents by name (issue #327). Each one
 	// becomes a tool the coder can call.
 	Profiles map[string]SubagentProfileConfig `json:"profiles,omitempty"`
@@ -1917,7 +1928,15 @@ func mergeSubagentProfile(base, over SubagentProfileConfig) SubagentProfileConfi
 		System:          mergeStringField(base.System, over.System),
 		Description:     mergeStringField(base.Description, over.Description),
 		Tools:           mergeStringList(base.Tools, over.Tools),
+		Thinking:        mergeEffort(base.Thinking, over.Thinking),
 	}
+}
+
+func mergeEffort(base, over llm.Effort) llm.Effort {
+	if over.IsZero() {
+		return base
+	}
+	return over
 }
 
 func mergeStringField(base, over string) string {
@@ -1957,6 +1976,8 @@ func mergeSubagents(base, over SubagentsConfig) SubagentsConfig {
 		Agent:            mergeSubagentProfile(base.Agent, over.Agent),
 		Learn:            mergeSubagentProfile(base.Learn, over.Learn),
 		LearnUser:        mergeSubagentProfile(base.LearnUser, over.LearnUser),
+		Summarizer:       ModelJobConfig{Model: mergeStringField(base.Summarizer.Model, over.Summarizer.Model)},
+		ShellRisk:        ModelJobConfig{Model: mergeStringField(base.ShellRisk.Model, over.ShellRisk.Model)},
 		Profiles:         mergeProfiles(base.Profiles, over.Profiles),
 	}
 }

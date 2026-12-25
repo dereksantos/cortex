@@ -21,10 +21,8 @@ import (
 // is set, also "models.<roleCode>.model" (and "models.<roleCode>.window"
 // when b.Window is set).
 //
-// E1 + E2: code and study are the same agent-role model by default, so a
-// resolved Model (the curated OpenRouter pick, or a local server's pick)
-// also seeds "models.study" — but only when the file doesn't already carry
-// a study model, never clobbering a user's own pin.
+// Only the code model is written: every other job runs on it by default
+// (model_jobs.go), so a second binding here could only go stale.
 func PersistBackend(path string, b ResolvedBackend) error {
 	doc, err := readJSONDoc(path)
 	if err != nil {
@@ -57,38 +55,11 @@ func PersistBackend(path string, b ResolvedBackend) error {
 				return fmt.Errorf("failed to persist resolved backend: %w", err)
 			}
 		}
-		if !docHasRoleModel(doc, roleStudy) {
-			if err := setJSONPath(doc, []string{"models", roleStudy, "model"}, b.Model); err != nil {
-				return fmt.Errorf("failed to persist resolved backend: %w", err)
-			}
-			if b.Window > 0 {
-				if err := setJSONPath(doc, []string{"models", roleStudy, "window"}, b.Window); err != nil {
-					return fmt.Errorf("failed to persist resolved backend: %w", err)
-				}
-			}
-		}
 	}
 	if err := writeJSONDoc(path, doc); err != nil {
 		return fmt.Errorf("failed to persist resolved backend: %w", err)
 	}
 	return nil
-}
-
-// docHasRoleModel reports whether doc already carries a non-empty
-// models.<role>.model — the guard PersistBackend uses before seeding the
-// study role, so it never overwrites a user's own pin.
-func docHasRoleModel(doc map[string]json.RawMessage, role string) bool {
-	raw, ok := doc["models"]
-	if !ok {
-		return false
-	}
-	var models map[string]struct {
-		Model string `json:"model"`
-	}
-	if err := json.Unmarshal(raw, &models); err != nil {
-		return false
-	}
-	return models[role].Model != ""
 }
 
 // fileConfigProbe is the concrete ConfigProbe (chain stage 1): it reads

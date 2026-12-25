@@ -97,7 +97,7 @@ func preflightCuratedModels(ctx context.Context, cfg *Config, code, study ModelS
 	if checkAll || isCuratedModel(code.Model) {
 		code, _ = substituteIfMissing(cfg, code, roleCode, servedSet, servedFree, journalDir)
 	}
-	if checkAll || isCuratedModel(study.Model) {
+	if study.Model != "" && (checkAll || isCuratedModel(study.Model)) {
 		study, _ = substituteIfMissing(cfg, study, roleStudy, servedSet, servedFree, journalDir)
 	}
 	applyCatalogVision(cfg, served, &code, &study)
