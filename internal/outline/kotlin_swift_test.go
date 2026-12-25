@@ -27,7 +27,7 @@ func TestOutlineKotlinSwiftNames(t *testing.T) {
 				"enum class Color { RED }\n" +
 				"object Registry\n" +
 				"suspend fun load() {}\n" +
-				"override fun toString() = \"\"\n",
+				"fun toString() = \"\"\n",
 			want: []string{
 				"private fun helper",
 				"data class Point",
@@ -35,9 +35,73 @@ func TestOutlineKotlinSwiftNames(t *testing.T) {
 				"enum class Color",
 				"object Registry",
 				"suspend fun load",
-				"override fun toString",
+				"fun toString",
 			},
 			lang: "kt",
+		},
+		{
+			name: "kotlin class with indented members",
+			file: "UserRepo.kt",
+			body: "package repo\n\n" +
+				"class UserRepo(private val db: Db) {\n" +
+				"    fun find(id: Int): User? = null\n" +
+				"    override suspend fun load() {\n" +
+				"    }\n" +
+				"    private fun helper() {}\n" +
+				"}\n",
+			want: []string{
+				"class UserRepo",
+				"fun find",
+				"override suspend fun load",
+				"private fun helper",
+			},
+			lang: "kt",
+		},
+		{
+			name: "kotlin annotated and value declarations",
+			file: "Compose.kt",
+			body: "@Composable fun Greeting() {}\n" +
+				"value class Meters(val v: Double)\n" +
+				"class Holder {\n" +
+				"    @Composable fun Badge() {}\n" +
+				"}\n",
+			want: []string{
+				"@Composable fun Greeting",
+				"value class Meters",
+				"class Holder",
+				"@Composable fun Badge",
+			},
+			lang: "kt",
+		},
+		{
+			name: "swift class with indented members",
+			file: "UserRepo.swift",
+			body: "import Foundation\n\n" +
+				"class UserRepo {\n" +
+				"    init(db: Db) {}\n" +
+				"    func find(id: Int) -> User? { nil }\n" +
+				"    @objc func load() {}\n" +
+				"    private func helper() {}\n" +
+				"}\n",
+			want: []string{
+				"class UserRepo",
+				"init(",
+				"func find",
+				"@objc func load",
+				"private func helper",
+			},
+			lang: "swift",
+		},
+		{
+			name: "swift annotated class",
+			file: "Store.swift",
+			body: "@MainActor class Store {}\n" +
+				"final class Cache {}\n",
+			want: []string{
+				"@MainActor class Store",
+				"final class Cache",
+			},
+			lang: "swift",
 		},
 		{
 			name: "kotlin script",

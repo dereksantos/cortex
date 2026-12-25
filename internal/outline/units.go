@@ -97,6 +97,8 @@ var declRe = map[string]*regexp.Regexp{
 	"c":     regexp.MustCompile(`^[A-Za-z_].*[A-Za-z0-9_]\s*\(`),
 	"rb":    regexp.MustCompile(`^(def |class |module )`),
 	"php":   regexp.MustCompile(`^\s*(#\[.*?\]\s*)*((public|private|protected|static|abstract|final|readonly)\s+)*(function\s+&?\w|(class|interface|trait|enum)\s+\w)`),
+	"kt":    regexp.MustCompile(`^\s*(@\w+(\([^)]*\))?\s+)*((private|internal|public|protected|data|sealed|open|abstract|inner|enum|annotation|override|suspend|inline|operator|infix|tailrec|external|const|lateinit|companion|final|value)\s+)*(fun|class|object|interface)\b`),
+	"swift": regexp.MustCompile(`^\s*(@\w+(\([^)]*\))?\s+)*((public|private|internal|fileprivate|open|final|static|class|override|mutating|nonmutating|required|convenience|indirect|lazy|dynamic)\s+)*(func|class|struct|enum|protocol|extension|actor|init)\b`),
 	"sh":    regexp.MustCompile(`^(function\b|\w+\s*\(\)\s*\{)`),
 	"sql":   regexp.MustCompile(`(?i)^(create|alter|insert|drop)\b`),
 	"tf":    regexp.MustCompile(`^(resource|module|variable|output|provider|data|locals|terraform)\b`),
@@ -104,8 +106,6 @@ var declRe = map[string]*regexp.Regexp{
 	"toml":  regexp.MustCompile(`^\[`),
 	"ini":   regexp.MustCompile(`^\[`),
 	"yaml":  regexp.MustCompile(`^[A-Za-z_][\w-]*:`),
-	"kt":    regexp.MustCompile(`^((private|internal|public|protected|data|sealed|open|abstract|inner|enum|annotation|override|suspend|inline|operator|infix|tailrec|external|const|lateinit|companion|final)\s+)*(fun|class|object|interface)\b`),
-	"swift": regexp.MustCompile(`^((public|private|internal|fileprivate|open|final|static|class|override|mutating|nonmutating|required|convenience|indirect|lazy|dynamic)\s+)*(func|class|struct|enum|protocol|extension|actor)\b`),
 }
 
 // regexUnits sections a non-Go file: a declaration/heading regex when the format
