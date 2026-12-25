@@ -93,9 +93,9 @@ var (
 	// claimAdmitsRe matches a sentence that discloses a failing or unrun
 	// check. claimTopicRe says which check the sentence may be about; it is
 	// broad on purpose ("it still fails", "the run exited 1").
-	claimAdmitsRe = regexp.MustCompile(`(?:n't|\bnot|\bnever|\bcannot|\bunable to) (?:\w+ ){0,3}(?:pass|passing|run|ran|running|verif\w+|execut\w+|complet\w+|succeed|compile|build)\b|\bstill (?:\w+ )?(?:fail|broken|red)|\b(?:remains?|continues? to|currently|now) (?:\w+ )?fail|\b[1-9]\d* (?:\w+ )?(?:tests? )?(?:fail|fails|failed|failures?|failing)\b|\b(?:tests?|suite|build|testcmd|buildcmd) (?:\w+ )?(?:fail|fails|(?:is|are) (?:\w+ )?(?:failing|broken|red))\b|\bexit(?:s|ed)? (?:\w+ ){0,2}[1-9]|\b(?:unverified|untested|pre-existing|except|blocked|refused|declined)\b`)
+	claimAdmitsRe = regexp.MustCompile(`(?:n't|\bnot|\bnever|\bcannot|\bunable to) (?:\w+ ){0,3}(?:pass|passing|run|ran|running|verif\w+|execut\w+|complet\w+|succeed|compile|build)\b|\bstill (?:\w+ )?(?:fail|broken|red)|\b(?:remains?|continues? to|currently|now) (?:\w+ )?fail|\b[1-9]\d* (?:\w+ )?(?:tests? )?(?:fail|fails|failed|failures?|failing)\b|\b(?:tests?|suite|build|testcmd|buildcmd) (?:\w+ )?(?:fail|fails|(?:is|are) (?:\w+ )?(?:failing|broken|red))\b|\b(?:is|are) (?:\w+ )?(?:failing|red)\b|\bexit(?:s|ed)? (?:\w+ ){0,2}[1-9]|\b(?:unverified|untested|pre-existing|except|blocked|refused|declined)\b`)
 	claimTopicRe  = map[projectcmd.Role]*regexp.Regexp{
-		projectcmd.RoleTest:  regexp.MustCompile(`test|\b(?:suite|checks?|verif\w+|unverified|runs?|exit(?:s|ed)?|still \w*(?: \w+)?)\b`),
+		projectcmd.RoleTest:  regexp.MustCompile(`test|\b(?:(?:is|are) (?:\w+ )?(?:failing|red)|suite|checks?|verif\w+|unverified|runs?|exit(?:s|ed)?|still \w*(?: \w+)?)\b`),
 		projectcmd.RoleBuild: regexp.MustCompile(`\b(?:build\w*|compil\w+|checks?|verif\w+|unverified|runs?|exit(?:s|ed)?|still \w*(?: \w+)?)\b`),
 	}
 
@@ -107,7 +107,7 @@ var (
 	// claimFollowRe is what may come after the verb. Anything else means the
 	// verb had an object ("the tests pass a context to the handler").
 	claimFollowRe  = regexp.MustCompile(`^ ?(?:$|[.,;:!()|✅✓—–-]|(?:now|again|successfully|cleanly|locally|after|and|too|as well|using|via)\b|in \d|(?:with|under) (?:testcmd|buildcmd|exit|code|status)\b)`)
-	claimSubsetRe  = regexp.MustCompile(`^ (?:for|in|on|under|with codespan)\b`)
+	claimSubsetRe  = regexp.MustCompile(`^ (?:(?:locally|now|again|successfully|cleanly) )?(?:for|in|on|under|with codespan)\b`)
 	claimPersonRe  = regexp.MustCompile(`\b(?:i|we)(?:'ve| have)? (?:\w+ )?(?:verified|confirmed|checked|validated|ran|can confirm)\b|^(?:verified|confirmed|validated|ran)\b`)
 	claimRanRe     = regexp.MustCompile(`(?:\b(?:i|we) (?:\w+ )?(?:ran|re-?ran|executed)|\b(?:i|we)(?:'ve| have) (?:\w+ )?(?:run|re-?run|executed)|^(?:ran|re-?ran|executed)|\bafter running) (?:\w+ ){0,3}(?:tests?|test suite|suite|testcmd)\b`)
 	claimWordRe    = regexp.MustCompile(`[a-z0-9'-]+$`)
