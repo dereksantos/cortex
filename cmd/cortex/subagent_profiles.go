@@ -43,6 +43,19 @@ func (c *Config) subagentConfig(role string) SubagentProfileConfig {
 	return c.Subagents.Profiles[role]
 }
 
+// declaredProfileNames lists subagents.profiles in name order.
+func (c *Config) declaredProfileNames() []string {
+	if c == nil {
+		return nil
+	}
+	names := make([]string, 0, len(c.Subagents.Profiles))
+	for name := range c.Subagents.Profiles {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // declareProfile builds the profile one subagents.profiles entry describes.
 func declareProfile(name string, pc SubagentProfileConfig) (tools.Subagent, error) {
 	if !profileNamePattern.MatchString(name) {
@@ -160,12 +173,7 @@ func (cs *CortexSession) offerDeclaredProfiles(w io.Writer) {
 			warn(b.name, fmt.Errorf("system and tools can't be changed for this one; its model and bounds can"))
 		}
 	}
-	names := make([]string, 0, len(sub.Profiles))
-	for name := range sub.Profiles {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
+	for _, name := range cs.Config.declaredProfileNames() {
 		sa, err := declareProfile(name, sub.Profiles[name])
 		if err != nil {
 			warn("profiles."+name, err)

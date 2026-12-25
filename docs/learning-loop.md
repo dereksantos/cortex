@@ -62,9 +62,7 @@ same door-guard dispatch, different toolset and a different trigger.
 - **Bounds**: Study-like — `MaxIter` 12, `MaxTokens` 8192,
   `ReadBudgetBytes` 96000 — overridable via `subagents.learn` (the pattern
   `subagents.study`/`subagents.agent` established).
-- **Model**: the study role's binding by default, exactly like `Study` — a
-  background pass has no "coder's current model" to inherit (it can run
-  with no coder session live at all).
+- **Model**: the configured code model, or `subagents.learn.model`.
 - **Not coder-callable.** Unlike `Study`/`Agent`, `Learn` is deliberately
   **not** `Register()`'d and has no tool `Declaration` — never offered to
   the coder mid-conversation. Its only entry points are `cortex learn` and

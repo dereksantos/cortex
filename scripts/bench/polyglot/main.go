@@ -510,6 +510,9 @@ func writeWorkspaceConfig(path string, o *options) error {
 		// The exercises are self-contained; web access and the home-scoped
 		// landscape survey are confounds, not capabilities under test.
 		"tools": map[string]any{"enable_web": false, "enable_scan": false},
+		// Never measure a different model than the one named: no healing, and
+		// no switching to whatever a fleet happens to have loaded.
+		"network": map[string]any{"self_heal": false},
 	}
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

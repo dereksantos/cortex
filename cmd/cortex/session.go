@@ -720,7 +720,7 @@ func (cs *CortexSession) Compact(ctx context.Context) error {
 		return fmt.Errorf("fewer than two completed turns; nothing to compact yet")
 	}
 	window := cs.windowSize() / 4
-	if sw := cs.studyWindow(); sw < window {
+	if sw := cs.summarizerWindow(); sw < window {
 		window = sw
 	}
 	digest, compressed, err := compactSummarize(ctx, cs, content, window)

@@ -402,7 +402,7 @@ func mentionCompleter(session *CortexSession) map[string]lineedit.Completer {
 }
 
 // modelIDsImpl returns the set of model ids the /model command can switch to:
-// the currently bound code/study models plus every id the fleet knows.
+// the models currently in use plus every id the fleet knows.
 func modelIDsImpl(session *CortexSession) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -413,7 +413,9 @@ func modelIDsImpl(session *CortexSession) []string {
 		}
 	}
 	add(session.Request.Model)
-	add(session.Study.Model)
+	for _, job := range session.jobNames() {
+		add(session.bindingFor(job).Model)
+	}
 	// The fleet is a map: sort it so Tab cycling and the /model picker list
 	// the same order every time.
 	fleet := make([]string, 0, len(session.Fleet))

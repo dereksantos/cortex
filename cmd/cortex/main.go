@@ -244,7 +244,7 @@ var helpLines = []string{
 	"/sessions          pick a saved session to resume (plain list when not a TTY)",
 	"/last              every tool call of the last turn, unabridged (Ctrl-O)",
 	"/memory            browse saved memory notes, read-only (the agent writes them)",
-	"/model [name]      show the code/study model bindings, or switch the coding model",
+	"/model [name]      show which models are in use, or switch the coding model",
 	"/hook off|format|all  turn the post-edit hook down or off for this session (never raises it)",
 	"/quit              exit (Ctrl-D and /exit also work)",
 }
@@ -301,7 +301,7 @@ var usageLines = []string{
 	"cortex project <add|list|remove>          manage the project registry",
 	"cortex project trust <add|remove|list>    manage the per-workspace trust list (the post-edit hook's only gate)",
 	"cortex discord                            Discord adapter (DISCORD_BOT_TOKEN)",
-	"cortex model [--json]                     show model role bindings and what's served",
+	"cortex model [--json]                     show the configured models and what's served",
 	"cortex study-eval                         study acceptance test",
 	"cortex version                            print the version and exit",
 	"cortex completion <bash|zsh|fish>         print a shell completion script",
@@ -978,9 +978,7 @@ func main() {
 				continue
 			}
 			if name == "" {
-				fmt.Printf("code:  %s @ %s\nstudy: %s @ %s\n",
-					session.Request.Model, session.Request.BaseURL,
-					session.Study.Model, session.Study.Endpoint)
+				fmt.Println(session.describeBindings())
 			} else {
 				prev := session.Request.Model
 				session.SetModel(name)

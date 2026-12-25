@@ -61,7 +61,7 @@ func TestModelPickerMarksTheCurrentModel(t *testing.T) {
 	cs.Study.Model = "qwen3.8-27b"
 	p := newModelPicker(cs)
 	rows := p.Lines(80)
-	if len(rows) == 0 || rows[0] != "> qwen3.8-27b  (code, current; study)" {
+	if len(rows) == 0 || rows[0] != "> qwen3.8-27b  (code, current)" {
 		t.Errorf("rows = %q", rows)
 	}
 }
@@ -115,10 +115,10 @@ func TestListPickerSelectIDAndTexts(t *testing.T) {
 	}
 }
 
-func TestModelPickerTitleShowsBindings(t *testing.T) {
+func TestModelPickerTitleShowsTheCurrentModel(t *testing.T) {
 	cs := &CortexSession{Request: &AgentRequest{Model: "qwen3.8-27b", BaseURL: "http://chatterbox:4000"}}
 	cs.Study.Model, cs.Study.Endpoint = "qwen3.8-27b", "http://chatterbox:4000"
-	if title := newModelPicker(cs).Title(); !strings.Contains(title, "code: qwen3.8-27b @ http://chatterbox:4000") {
-		t.Errorf("title should keep the bindings bare /model used to print: %q", title)
+	if title := newModelPicker(cs).Title(); !strings.Contains(title, "now qwen3.8-27b @ http://chatterbox:4000") {
+		t.Errorf("title should name the current model and where it runs: %q", title)
 	}
 }

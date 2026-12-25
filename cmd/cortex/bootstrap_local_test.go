@@ -582,10 +582,11 @@ func TestBootstrapRunLocal(t *testing.T) {
 				return
 			}
 			cfg := readConfig(t, cfgPath)
-			for _, role := range []string{roleCode, roleStudy} {
-				if got := cfg.Models[role].Model; got != tt.wantModel {
-					t.Errorf("models.%s.model = %q, want %q", role, got, tt.wantModel)
-				}
+			if got := cfg.Models[roleCode].Model; got != tt.wantModel {
+				t.Errorf("models.code.model = %q, want %q", got, tt.wantModel)
+			}
+			if _, ok := cfg.Models[roleStudy]; ok {
+				t.Error("first run must not write the retired models.study")
 			}
 			if tt.keyFound {
 				// The OpenRouter seat must carry its endpoint: without
@@ -598,10 +599,8 @@ func TestBootstrapRunLocal(t *testing.T) {
 			if cfg.Backend.Type != "ollama" || cfg.Backend.Endpoint != ollama.URL+"/v1" {
 				t.Errorf("backend = %+v, want type ollama, endpoint %s/v1", cfg.Backend, ollama.URL)
 			}
-			for _, role := range []string{roleCode, roleStudy} {
-				if got := cfg.Models[role].Window; got != 32768 {
-					t.Errorf("models.%s.window = %d, want 32768", role, got)
-				}
+			if got := cfg.Models[roleCode].Window; got != 32768 {
+				t.Errorf("models.code.window = %d, want 32768", got)
 			}
 		})
 	}

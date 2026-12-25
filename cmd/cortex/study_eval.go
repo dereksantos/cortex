@@ -177,7 +177,7 @@ func runStudyEvalNav() {
 		for rep := 0; rep < reps; rep++ {
 			row := studyEvalRow{
 				Path:     p.Path,
-				Model:    session.Study.Model,
+				Model:    session.bindingFor(roleStudy).Model,
 				Rep:      rep,
 				GoldNeed: p.need(),
 				Note:     p.Note,
@@ -218,7 +218,7 @@ func runStudyEvalNav() {
 			}
 			b, _ := json.Marshal(row)
 			fmt.Println(string(b)) // JSONL — one row per (probe, rep); drivers parse this, unchanged
-			if err := emitStudyResult(studyClassDir, row, runID, session.Study.Endpoint); err != nil {
+			if err := emitStudyResult(studyClassDir, row, runID, session.bindingFor(roleStudy).Endpoint); err != nil {
 				// Best-effort — a journal write hiccup never fails the ø gate,
 				// same posture as emitSessionMetrics (session_runtime.go).
 				fmt.Fprintf(os.Stderr, "study-eval: journal: %v\n", err)
@@ -228,7 +228,7 @@ func runStudyEvalNav() {
 
 	// model × probe table: per-probe k/n pass-rate + p50/p95 latency.
 	fmt.Printf("\n--- study acceptance (model: %s, n=%d/probe, %d probes) ---\n",
-		session.Study.Model, reps, len(studyProbes))
+		session.bindingFor(roleStudy).Model, reps, len(studyProbes))
 	for pi, p := range studyProbes {
 		fmt.Printf("  %-26s %d/%d  p50 %.1fs  p95 %.1fs\n",
 			truncate(p.Path, 26), aggs[pi].passes, aggs[pi].n,

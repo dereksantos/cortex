@@ -9,17 +9,16 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
 
-// fixedRoleFleet is deliberately small: one fleet entry tagged "reasoner"
+// fixedRoleFleet is deliberately small: one fleet entry tagged "embedder"
 // (MaxInput 0, so applyFleet's Window-fill never fires — keeps the golden
-// simple) matches the "study" role's tag, giving coverage of "configured"
-// (role "code", set explicitly below), "fleet-auto" (role "study", picked
-// from this fleet), and "unbound" (role "embed": no config entry, no
-// matching fleet tag).
-var fixedRoleFleet = Fleet{"study-model": {Role: "reasoner"}}
+// simple), so role "embed" is picked from the fleet ("fleet-auto") while
+// "code" is "configured" when set and "unbound" when not.
+var fixedRoleFleet = Fleet{"embed-model": {Role: "embedder"}}
 
 func TestBuildModelsViewModelGolden(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.json")
@@ -49,13 +48,8 @@ func TestBuildModelsViewModelGolden(t *testing.T) {
 		// coder-explicit isn't in the fixture fleet, so no degradation runs
 		// and the role default rides through.
 		row("code", "coder-explicit", `"on"`, "configured") + "," +
-		row("embed", "", "null", "unbound") + "," +
-		// study defaults to "on", but fixedRoleFleet's study-model entry
-		// doesn't mark thinking capability (Thinking: false, no
-		// ThinkingMode) — applyFleet's "none" degradation drops the "on"
-		// default to unset (null), same as it would drop an explicit "off".
-		row("study", "study-model", "null", "fleet-auto") +
-		`],"fleet":{"study-model":{"MaxInput":0,"Role":"reasoner","Silicon":"",` +
+		row("embed", "embed-model", "null", "fleet-auto") +
+		`],"fleet":{"embed-model":{"MaxInput":0,"Role":"embedder","Silicon":"",` +
 		`"Thinking":false,"SwapGroup":"","AlwaysWarm":false,"Experimental":false}}}`
 
 	if string(got) != want {
@@ -66,28 +60,21 @@ func TestBuildModelsViewModelGolden(t *testing.T) {
 	}
 }
 
-func TestBuildModelsViewModelNilConfigEveryKnownRoleStillPresent(t *testing.T) {
+func TestBuildModelsViewModelNilConfig(t *testing.T) {
 	vm := buildModelsViewModel(nil, fixedRoleFleet)
-
-	if len(vm.Bindings) != len(rolePolicies) {
-		t.Fatalf("len(Bindings) = %d, want %d (one per known role)", len(vm.Bindings), len(rolePolicies))
-	}
-	byRole := make(map[string]modelBindingView, len(vm.Bindings))
+	got := map[string]string{}
 	for _, b := range vm.Bindings {
-		byRole[b.Role] = b
+		got[b.Role] = b.Source + ":" + b.Binding.Model
 	}
-	study, ok := byRole["study"]
-	if !ok || study.Source != bindingSourceFleetAuto || study.Binding.Model != "study-model" {
-		t.Errorf("Bindings[study] = %+v, ok=%v, want Source=fleet-auto Model=study-model even with a nil config", study, ok)
-	}
-	embed, ok := byRole["embed"]
-	if !ok || embed.Source != bindingSourceUnbound || embed.Binding.Model != "" {
-		t.Errorf("Bindings[embed] = %+v, ok=%v, want Source=unbound Model=\"\" with no config and no matching fleet tag", embed, ok)
+	want := map[string]string{"code": bindingSourceUnbound + ":", "embed": bindingSourceFleetAuto + ":embed-model"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("bindings = %v, want %v", got, want)
 	}
 }
 
 func TestBuildModelsViewModelRolesSortedAlphabetically(t *testing.T) {
-	vm := buildModelsViewModel(nil, Fleet{})
+	// study is listed only because this config still sets the retired role.
+	vm := buildModelsViewModel(&Config{Models: map[string]ModelSpec{roleStudy: {Model: "s"}}}, Fleet{})
 	var roles []string
 	for _, b := range vm.Bindings {
 		roles = append(roles, b.Role)

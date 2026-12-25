@@ -39,7 +39,7 @@ func parseCtxSize(s string) int {
 
 // learnWindow records an observed context-overflow limit for the code
 // model into the shared learnedWindows map (C2: extends the study-only
-// calibration in studyWindow() to the coder path) and updates cs.Window as
+// calibration in summarizerWindow() to the coder path) and updates cs.Window as
 // the session-local fallback so windowSize() is correct even if the model
 // name later changes underneath it (e.g. /model). Callers pair this with a
 // compaction (main.go's REPL loop, discord.go's boundSession) so the
@@ -50,17 +50,19 @@ func (cs *CortexSession) learnWindow(real int) {
 	cs.Window = real
 }
 
-func (cs *CortexSession) studyWindow() int {
+// summarizerWindow is the window of the model the summarizer runs on.
+func (cs *CortexSession) summarizerWindow() int {
 	if v := os.Getenv("CORTEX_LOOP_STUDY_WINDOW"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			return n
 		}
 	}
-	if w, ok := learnedWindows[cs.Study.Model]; ok {
+	b := cs.bindingFor(jobSummarizer)
+	if w, ok := learnedWindows[b.Model]; ok {
 		return w
 	}
-	if cs.Study.Window > 0 {
-		return cs.Study.Window
+	if b.Window > 0 {
+		return b.Window
 	}
 	return studyFallbackWindow
 }
@@ -74,58 +76,42 @@ var parseXMLToolCalls = tools.ParseXMLToolCalls
 var parseToolCallsFromContent = tools.ToolCallsFromContent
 var stripToolMarkup = tools.StripToolMarkup
 
-// effortOffKwargs is pinned (not routed through cs.Study.TemplateKwargs) at
-// the fast-role sub-LLM call sites below — docs/thinking-models.md's third
-// open decision, resolved yes: the summarizer and shell-risk judge are
-// formatting/classification asks, not the study role's own deliberate work,
-// so they must never inherit the study binding's "on" default. This is the
-// 37.8s-incident fix (pkg/llm/provider_factory.go's factory-routed calls ran
-// a hybrid model with thinking left on and burned a 30s deadline on
-// reasoning_content) applied at cmd/cortex's two analogous call sites.
+// effortOffKwargs is pinned at the two helper calls below — docs/thinking-models.md's
+// third open decision, resolved yes: the summarizer and shell-risk judge are
+// formatting/classification asks, so they must never inherit the coder's
+// reasoning setting. This is the 37.8s-incident fix
+// (pkg/llm/provider_factory.go's factory-routed calls ran a hybrid model with
+// thinking left on and burned a 30s deadline on reasoning_content) applied at
+// cmd/cortex's two analogous call sites.
 var effortOffKwargs, _ = llm.Translate(llm.DialectTemplateKwargs, llm.Effort{Level: llm.EffortOff})
 
-func (cs *CortexSession) newStudyProvider(maxTokens int) *llm.OpenAICompatClient {
-	base := strings.TrimRight(cs.Study.Endpoint, "/")
+// jobProvider builds the client for one helper call on the job's binding.
+func (cs *CortexSession) jobProvider(job string) *llm.OpenAICompatClient {
+	b := cs.bindingFor(job)
+	base := strings.TrimRight(b.Endpoint, "/")
 	if !strings.HasSuffix(base, "/v1") {
 		base += "/v1"
 	}
 	p := llm.NewOpenAICompatClient(llm.EndpointConfig{
-		Name:               "study",
+		Name:               job,
 		BaseURL:            base,
-		APIKey:             resolveKey(cs.Study),
+		APIKey:             b.Key,
 		ChatTemplateKwargs: effortOffKwargs,
 		Provider:           cs.Config.providerRouting(),
-		// P1: previously hardcoded 10*time.Minute, which bypassed
-		// CORTEX_COMPAT_TIMEOUT_SEC entirely. Now resolved the same way
-		// every other transport timeout in this audit is: an explicit
-		// models.study.request_timeout_sec wins, then the env var, then
-		// this 10-minute default — unchanged for anyone touching neither.
-		Timeout: cs.Study.timeout(10 * time.Minute),
+		Timeout:            b.Timeout,
 	})
-	p.SetModel(cs.Study.Model)
-	p.SetTemperature(cs.Study.temperature(defaultTemperature))
+	p.SetModel(b.Model)
+	p.SetTemperature(b.Temperature)
+	return p
+}
+
+func (cs *CortexSession) summarizerProvider(maxTokens int) *llm.OpenAICompatClient {
+	p := cs.jobProvider(jobSummarizer)
 	p.SetMaxTokens(maxTokens)
 	return p
 }
 
-func (cs *CortexSession) reasoner() *llm.OpenAICompatClient {
-	base := strings.TrimRight(cs.Study.Endpoint, "/")
-	if !strings.HasSuffix(base, "/v1") {
-		base += "/v1"
-	}
-	p := llm.NewOpenAICompatClient(llm.EndpointConfig{
-		Name:               "shell-classifier",
-		BaseURL:            base,
-		APIKey:             resolveKey(cs.Study),
-		ChatTemplateKwargs: effortOffKwargs,
-		Provider:           cs.Config.providerRouting(),
-		// P1: see newStudyProvider's identical comment above.
-		Timeout: cs.Study.timeout(10 * time.Minute),
-	})
-	p.SetModel(cs.Study.Model)
-	p.SetTemperature(cs.Study.temperature(defaultTemperature))
-	return p
-}
+func (cs *CortexSession) reasoner() *llm.OpenAICompatClient { return cs.jobProvider(jobShellRisk) }
 
 func (cs *CortexSession) GateShell(ctx context.Context, command string) (string, bool) {
 	return cs.gateShell(ctx, command)

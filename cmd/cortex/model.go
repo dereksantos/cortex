@@ -1,5 +1,5 @@
 // model.go — `cortex model [--json]` (docs/completion-roadmap.md Track C1):
-// catalog the current code/study role bindings + what the configured
+// catalog the configured models + what the configured
 // backend actually serves, and suggest a config `models` block sized to
 // this machine's detected RAM. The role surface here is deliberately the
 // two live roles (code, study) — see Track E's role collapse; this
@@ -21,10 +21,23 @@ import (
 	"github.com/dereksantos/cortex/pkg/llm"
 )
 
-// modelRoles is the canonical role list this command inspects, in display
-// order. Kept local (not rolePolicies' full map) since `cortex model` only
-// speaks to the two roles that are actually on a live path.
-var modelRoles = []string{roleCode, roleStudy}
+// modelRoles lists what this command shows, in display order: the code model,
+// then only the helper jobs config binds to something else.
+func modelRoles(cfg *Config) []string {
+	out := []string{roleCode}
+	if cfg == nil {
+		return out
+	}
+	if cfg.Models[roleStudy].Model != "" {
+		out = append(out, roleStudy)
+	}
+	for _, job := range append([]string{roleStudy, "agent", roleLearn, roleLearnUser, jobSummarizer, jobShellRisk}, cfg.declaredProfileNames()...) {
+		if cfg.jobModel(job) != "" {
+			out = append(out, "subagents."+job)
+		}
+	}
+	return out
+}
 
 // RoleBinding is one role's resolved config-side picture: what `cortex`
 // would actually send for this role today, per Config.resolveBinding.
@@ -55,6 +68,8 @@ type ModelCatalogReport struct {
 	BackendReachable bool                   `json:"backend_reachable"`
 	ServedModels     []ServedModel          `json:"served_models,omitempty"`
 	Note             string                 `json:"note,omitempty"`
+
+	order []string // Roles' display order
 }
 
 // buildModelCatalog resolves the merged config's role bindings and probes
@@ -70,13 +85,18 @@ func buildModelCatalog(ctx context.Context, cfg *Config) ModelCatalogReport {
 	report := ModelCatalogReport{
 		BackendType: cfg.Backend.Type,
 		Endpoint:    cfg.backendEndpoint(),
-		Roles:       make(map[string]RoleBinding, len(modelRoles)),
+		Roles:       make(map[string]RoleBinding),
 	}
 	if report.BackendType == "" {
 		report.BackendType = "litellm" // the neutral default per defaultEndpoint's doc comment
 	}
 
-	for _, role := range modelRoles {
+	report.order = modelRoles(cfg)
+	for _, role := range report.order {
+		if job, ok := strings.CutPrefix(role, "subagents."); ok {
+			report.Roles[role] = RoleBinding{Model: cfg.jobModel(job), Endpoint: report.Endpoint}
+			continue
+		}
 		spec := cfg.resolveBinding(role, nil)
 		report.Roles[role] = RoleBinding{Model: spec.Model, Window: spec.Window, Endpoint: spec.Endpoint}
 	}
@@ -136,8 +156,12 @@ func renderModelCatalog(r ModelCatalogReport, shownCap int) string {
 	fmt.Fprintf(&b, "Cortex model catalog\n")
 	fmt.Fprintf(&b, "Backend: %s (%s)\n\n", r.BackendType, r.Endpoint)
 
-	fmt.Fprintf(&b, "Configured role bindings:\n")
-	for _, role := range modelRoles {
+	fmt.Fprintf(&b, "Configured models (everything not listed runs on the code model):\n")
+	order := r.order
+	if order == nil {
+		order = []string{roleCode}
+	}
+	for _, role := range order {
 		rb := r.Roles[role]
 		model := rb.Model
 		if model == "" {
@@ -196,7 +220,7 @@ type SuggestedRole struct {
 }
 
 // ModelSuggestion is the suggest half of `cortex model`: a RAM-tier-based
-// guess at a reasonable code/study split, plus the detected inputs so the
+// guess at a reasonable code model, plus the detected inputs so the
 // user can judge the suggestion for themselves.
 type ModelSuggestion struct {
 	RAMBytes uint64        `json:"ram_bytes,omitempty"`
@@ -204,7 +228,6 @@ type ModelSuggestion struct {
 	Arch     string        `json:"arch"`
 	Tier     string        `json:"tier"`
 	Code     SuggestedRole `json:"code"`
-	Study    SuggestedRole `json:"study"`
 	Note     string        `json:"note"`
 }
 
@@ -216,15 +239,13 @@ type ramTier struct {
 	name   string
 	minGiB float64
 	code   SuggestedRole
-	study  SuggestedRole
 }
 
 // ramTiers is the suggestion heuristic. It is deliberately coarse — a
 // bucket by total RAM, not a benchmark or a live throughput measurement.
 // Model IDs are illustrative (Ollama-tag style, matching README's quick
-// start) and sized so the *code* role gets the strongest coder that tier
-// can plausibly serve and the *study* role gets something smaller/faster,
-// per the roadmap's ask. A user on a different backend should treat the
+// start) and sized to the strongest coder that tier can plausibly serve; every
+// other job runs on it too. A user on a different backend should treat the
 // id as "a model in this size class" and cross-check against the catalog
 // printed above, not paste it blindly.
 var ramTiers = []ramTier{
@@ -232,31 +253,26 @@ var ramTiers = []ramTier{
 		name:   "minimal",
 		minGiB: 0,
 		code:   SuggestedRole{Model: "qwen2.5-coder:3b", Window: 8192},
-		study:  SuggestedRole{Model: "qwen2.5-coder:1.5b", Window: 8192},
 	},
 	{
 		name:   "small",
 		minGiB: 8,
 		code:   SuggestedRole{Model: "qwen2.5-coder:7b", Window: 32768},
-		study:  SuggestedRole{Model: "qwen2.5-coder:1.5b", Window: 16384},
 	},
 	{
 		name:   "medium",
 		minGiB: 16,
 		code:   SuggestedRole{Model: "qwen2.5-coder:14b", Window: 32768},
-		study:  SuggestedRole{Model: "qwen2.5-coder:7b", Window: 32768},
 	},
 	{
 		name:   "large",
 		minGiB: 32,
 		code:   SuggestedRole{Model: "qwen2.5-coder:32b", Window: 65536},
-		study:  SuggestedRole{Model: "qwen2.5-coder:7b", Window: 32768},
 	},
 	{
 		name:   "xlarge",
 		minGiB: 64,
 		code:   SuggestedRole{Model: "qwen2.5-coder:32b", Window: 131072},
-		study:  SuggestedRole{Model: "qwen2.5-coder:14b", Window: 65536},
 	},
 }
 
@@ -292,7 +308,6 @@ func suggestModels(ramBytes uint64, arch string) ModelSuggestion {
 		Arch:     arch,
 		Tier:     tier.name,
 		Code:     tier.code,
-		Study:    tier.study,
 		Note:     note,
 	}
 }
@@ -310,8 +325,7 @@ func renderModelSuggestion(s ModelSuggestion) string {
 	fmt.Fprintf(&b, "):\n%s\n\n", s.Note)
 	fmt.Fprintf(&b, "{\n")
 	fmt.Fprintf(&b, "  \"models\": {\n")
-	fmt.Fprintf(&b, "    \"code\":  { \"model\": %q, \"window\": %d },\n", s.Code.Model, s.Code.Window)
-	fmt.Fprintf(&b, "    \"study\": { \"model\": %q, \"window\": %d }\n", s.Study.Model, s.Study.Window)
+	fmt.Fprintf(&b, "    \"code\": { \"model\": %q, \"window\": %d }\n", s.Code.Model, s.Code.Window)
 	fmt.Fprintf(&b, "  }\n")
 	fmt.Fprintf(&b, "}\n")
 	return b.String()
