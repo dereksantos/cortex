@@ -587,10 +587,9 @@ func retryableStreamErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	msg := err.Error()
-	return strings.Contains(msg, "request failed") ||
-		strings.Contains(msg, "stream status 429") ||
-		strings.Contains(msg, "stream status 5")
+	status := errStatus(err)
+	return status == http.StatusTooManyRequests || status >= 500 ||
+		(status == 0 && strings.Contains(err.Error(), "request failed"))
 }
 
 // AgentResponse captures the agents response from an AgentRequest.
