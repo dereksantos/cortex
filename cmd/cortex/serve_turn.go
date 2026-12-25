@@ -32,6 +32,10 @@ type turnRequest struct {
 type turnResponse struct {
 	Reply       string `json:"reply"`
 	Interrupted bool   `json:"interrupted"`
+	// ReceiptContradiction labels a reply that claims something about the
+	// project's tests or build the turn's own runs contradict (issue #221).
+	// Absent on every other reply.
+	ReceiptContradiction string `json:"receipt_contradiction,omitempty"`
 }
 
 // decodeTurnRequest reads a turn body and resolves its attachments, answering
@@ -105,6 +109,6 @@ func handleTurn(mgr *SessionManager) http.HandlerFunc {
 		// carries StopReason (M6.4) that turnResponse's wire shape deliberately
 		// does not expose — a direct conversion would require identical
 		// underlying struct types.
-		writeJSON(w, http.StatusOK, turnResponse{Reply: result.Reply, Interrupted: result.Interrupted})
+		writeJSON(w, http.StatusOK, turnResponse{Reply: result.Reply, Interrupted: result.Interrupted, ReceiptContradiction: result.Contradiction})
 	}
 }

@@ -151,12 +151,13 @@ function renderTurnInput(container, project, session) {
           progress: (payload) => {
             status.textContent = payload.line;
           },
-          result: () => {
+          result: (payload) => {
             input.value = "";
             // Drop the pending attachment too, so a screenshot sent once does
             // not ride onto the next turn because the field still held it.
             attach.clear();
-            loadSession();
+            // The label of a reply its own test run contradicts (#221), if any.
+            loadSession(payload.receipt_contradiction);
           },
           error: (payload) => {
             status.textContent = "Failed: " + payload.error;
@@ -176,8 +177,9 @@ function renderTurnInput(container, project, session) {
 
 // loadSession no-ops when the #session container is absent or the
 // ?project=/&session= query params aren't both present. Rendering
-// (renderSession) lives in session.js.
-function loadSession() {
+// (renderSession) lives in session.js. notice, when given, is shown beside
+// the input once the session has rendered.
+function loadSession(notice) {
   const container = document.getElementById("session");
   const project = queryParam("project");
   const session = queryParam("session");
@@ -195,6 +197,7 @@ function loadSession() {
     .then((vm) => {
       renderSession(vm, container);
       renderTurnInput(container, project, session);
+      document.getElementById("turn-status").textContent = notice || "";
     })
     .catch((err) => {
       container.textContent = "Failed to load session: " + err.message;

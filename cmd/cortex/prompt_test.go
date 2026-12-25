@@ -326,6 +326,7 @@ func harnessTextSurfaces() []harnessSurface {
 		{"checklistAccountingPrinciple", checklistAccountingPrinciple},
 		{"planModeInstruction", planModeInstruction},
 		{"planStepPrompt", planStepPrompt("TASK", 1, 2, "STEP", nil)},
+		{"claimReaskPrompt", claimReaskPrompt([]claimContradiction{{claim: "CLAIM", fact: "FACT"}})},
 		{"StudySeed", tools.StudySeed("GOAL", "PATH", "")},
 		// The parallel decider's micro-prompt (internal/decide): its system
 		// prompt and every question definition, rendered over an empty record.

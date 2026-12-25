@@ -1563,6 +1563,7 @@ func (cs *CortexSession) coderDispatcher() AgentDispatcher {
 				cs.receiptBashOutcome(cmd, outcome, err, time.Since(bashStart))
 			}
 		}
+		cs.noteClaimEvidence(call, outcome)
 		if err != nil {
 			return "Error: " + err.Error()
 		}
