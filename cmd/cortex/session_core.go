@@ -359,6 +359,20 @@ type CortexSession struct {
 	receiptUnformatted []string
 	receipt            turnReceipt
 
+	// Claim-check state (issue #221, claim_check.go), dropped with the
+	// receipt's except receiptRanEarlier. Positions count the runs in
+	// receiptModelBash at the time: receiptEditAt is that count at the last
+	// edit (receiptEdited says there was one), receiptOpaqueAt the count
+	// plus one at the last command whose result the receipt cannot read (0:
+	// none). receiptRanEarlier latches for the session once a turn or a
+	// plan-mode check ran something that may have tested the project.
+	// claimCheck is the turn's outcome.
+	receiptEdited     bool
+	receiptEditAt     int
+	receiptOpaqueAt   int
+	receiptRanEarlier bool
+	claimCheck        claimCheckResult
+
 	// awaitingScanRootsReply is armed by MaybeGreet (M1.7) right after a
 	// first-run greeting fires; the REPL read loop's next call to
 	// MaybeCaptureScanRoots (scanroots.go) treats that reply as the

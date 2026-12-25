@@ -159,9 +159,17 @@ type TurnResult struct {
 	// not verify (it ran, and failed or timed out) — rendered in a fixed
 	// plain-text form. Empty when the turn ran no tools or measured
 	// nothing. Measurement only: the receipt never blocked the turn, never
-	// failed a tool call, and never reached the model — it rides here for a
-	// caller (REPL, headless `cortex turn`, a self-dev driver) to surface.
+	// failed a tool call, and is not shown to the model (only a run that
+	// contradicts the answer is quoted back, see Contradiction) — it rides
+	// here for a caller (REPL, headless `cortex turn`, a self-dev driver) to
+	// surface.
 	Receipt string
+	// Contradiction (issue #221, claim_check.go) labels a Reply that claims
+	// something about the project's tests or build that the turn's recorded
+	// runs contradict, after one re-ask did not produce a corrected answer.
+	// Reply itself is the model's own words, unchanged. Empty when nothing
+	// was contradicted or the model corrected it (Receipt then says so).
+	Contradiction string
 }
 
 // Turn runs one turn with no progress notifications — today's behavior,
@@ -578,7 +586,15 @@ func (cs *CortexSession) turnWithImages(ctx context.Context, input, checklistTas
 	if cs.senderOverride != nil {
 		send = cs.senderOverride
 	}
-	content, stats, err := runLoop(ctx, cs.healingSender(roleCode, send), cs.Request, ts, bounds, progress, cs.Append, onStatusUpdate)
+	coder := cs.healingSender(roleCode, send)
+	content, stats, err := runLoop(ctx, coder, cs.Request, ts, bounds, progress, cs.Append, onStatusUpdate)
+	// Issue #221: hold the answer against the runs the turn recorded, before
+	// anything below reads the answer. Like the receipt, only a turn that ran
+	// tools is checked; without a contradicted claim nothing is sent and
+	// content is unchanged.
+	if err == nil && turnUsedTools(cs.Request.Messages[turnStart:]) {
+		content = cs.checkClaims(ctx, coder, &stats, content, turnStart, input)
+	}
 	cs.shadow.endTurn(content, stats.StopReason)
 	if !cs.quiet {
 		cs.lastTurnCalls = tools.EndTurn() // also prints a read run still held
@@ -699,6 +715,7 @@ func (cs *CortexSession) turnWithImages(ctx context.Context, input, checklistTas
 		// TurnResult.Receipt + kindNote surface as the #219 facts (the
 		// render below is the single render for the whole receipt).
 		turnReceipt.checklistMissing = checklistMissingItems(checklistTask, content)
+		turnReceipt.claims = cs.claimCheck
 		cs.receipt = turnReceipt
 	}
 	if err != nil {
@@ -739,7 +756,7 @@ func (cs *CortexSession) turnWithImages(ctx context.Context, input, checklistTas
 	// own reply — is never rewritten and resume never replays the receipt
 	// into the model's context. Measurement only: a turn that measured
 	// nothing has an empty receipt and the transcript is untouched.
-	if rendered := turnReceipt.render(); rendered != "" {
+	if rendered := turnReceipt.record(); rendered != "" {
 		cs.transcriptNote("turn receipt:\n" + rendered)
 	}
 
@@ -757,7 +774,7 @@ func (cs *CortexSession) turnWithImages(ctx context.Context, input, checklistTas
 	} else if looksTruncated(content) {
 		summaryIssue = "truncated"
 	}
-	return TurnResult{Reply: content, StopReason: stats.StopReason, TestReceipt: testReceipt, DebugReceipt: debugReceipt, LintReceipt: lintReceipt, Receipt: turnReceipt.render(), LastError: stats.LastError, Redactions: cs.redactions, ImageNotes: imageNotes, SummaryIssue: summaryIssue}, nil
+	return TurnResult{Reply: content, StopReason: stats.StopReason, TestReceipt: testReceipt, DebugReceipt: debugReceipt, LintReceipt: lintReceipt, Receipt: turnReceipt.render(), LastError: stats.LastError, Redactions: cs.redactions, ImageNotes: imageNotes, SummaryIssue: summaryIssue, Contradiction: turnReceipt.claims.contradiction}, nil
 }
 
 // reportRecoverableError records the provider error a turn recovered from

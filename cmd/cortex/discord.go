@@ -407,6 +407,10 @@ func (b *discordBot) runTurn(channelID, input string) {
 	if strings.TrimSpace(reply) == "" {
 		reply = "(no reply)"
 	}
+	// Issue #221: the reply is all a Discord user sees, so the label rides it.
+	if turnErr == nil && res.Contradiction != "" {
+		reply += "\n\n⚠️ " + res.Contradiction
+	}
 	b.send(channelID, reply)
 
 	// Reply sent — bound the session without making the user wait. Still
