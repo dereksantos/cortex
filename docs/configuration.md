@@ -450,7 +450,7 @@ default to today's hardcoded value.
 
 `request_timeout_sec`/`max_send_attempts`/`retry_backoff_ms` only exist under `models.code` and `models.study` — the coder's own turn and the `agent` subagent (which runs on the coder's live model) use `models.code`'s values; the `study` subagent plus the summarizer and shell-risk classifier (both of which build their sub-LLM client from the `study` binding) use `models.study`'s.
 
-## `subagents.*` — Study/Agent/Learn/LearnUser profile bounds
+## `subagents.*` — subagent profiles
 
 ```json
 {
@@ -471,6 +471,41 @@ default to today's hardcoded value.
 | `agent.max_tokens` / `agent.max_iter` / `agent.read_budget_bytes` | 8192 / 20 / 128000 | The `agent` subagent's same three bounds. |
 | `learn.max_tokens` / `learn.max_iter` / `learn.read_budget_bytes` | 8192 / 12 / 96000 | The background learning-loop subagent's (`docs/learning-loop.md`) same three bounds — a separate section from `.study` even though `learn` also runs on the study role's model binding (see below), since the two profiles' bounds are independently tunable. |
 | `learn_user.max_tokens` / `learn_user.max_iter` / `learn_user.read_budget_bytes` | 4096 / 8 / 32000 | The cross-project promotion subagent's (`docs/cross-source-learning.md` piece 1's promotion half, `cmd/cortex/learn_user.go`) same three bounds — a separate section from `.learn` even though both run on the study role's model binding: `learn_user`'s per-call seed is one candidate group's notes (small), not a whole capture-window digest, so lower defaults than `.learn`. |
+
+### Changing a built-in profile
+
+`study` and `agent` also take `model`, `system` (replaces the system prompt) and `tools` (replaces the toolset). `learn` and `learn_user` take `model` only: the harness depends on their prompts and tools, so other settings there are ignored with a warning.
+
+### `subagents.profiles.<name>` — declare your own subagent
+
+Each entry becomes a tool the coder can call by that name. It takes a `goal`, and optionally a `path` whose outline the subagent starts from.
+
+```json
+{
+  "subagents": {
+    "profiles": {
+      "web_research": {
+        "description": "Look up facts that aren't in the repository: releases, API docs, error messages. Returns a short sourced answer.",
+        "system": "You research questions on the web. Search, read the most promising pages, and answer with the URLs you used. Say so when the sources don't settle it.",
+        "tools": ["web_search", "fetch_url"]
+      }
+    }
+  }
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `description` | required | What the coder reads when deciding to call it. |
+| `system` | required | The subagent's system prompt. |
+| `tools` | required | Any of `outline`, `grep`, `read_file`, `write_file`, `edit_file`, `apply_patch`, `bash`, `web_search`, `fetch_url`, `memory_read`, `memory_search`. Subagents can't be given other subagents, `remove_path`, or memory writes. Either edit tool grants whichever one `tools.edit_format` leaves live. |
+| `model` | the coder's live model | A model id on the same backend. |
+| `max_tokens` / `max_iter` / `read_budget_bytes` | 8192 / 12 / 96000 | The same bounds as the built-ins. |
+
+- Names are lowercase letters, digits and underscores, and can't match an existing tool. An invalid profile is skipped with a startup warning; the session still starts.
+- Every existing gate still applies. `tools.enable_web: false` removes the web tools, `tools.enable_agent: false` turns off any profile that can change files or run commands, and risky shell commands are blocked inside every subagent.
+- Web content read by a subagent taints the turn exactly as if the coder had read it, and the digest of a profile with web tools reaches the coder framed as untrusted data.
+- A project config overrides a user config's profile of the same name field by field.
 
 **Naming honesty**: this section configures PROFILES (the `study`, `agent`, `learn`, and `learn_user` subagents), not model roles — despite the name overlap with `models.study`, `subagents.agent` does **not** run on a "study" or "agent" role binding. The `agent` profile runs on the **coder's own live model** by default (an optional per-call `model` argument on the `agent` tool call can pin a different one); `learn` and `learn_user` both run on the **study role's binding**, exactly like `study` itself (neither has a coder session to inherit from — both can run from a scheduled loop firing with no coder turn live at all). The original audit sketched this as `models.study.subagent.{study,agent}`; it landed as a top-level `subagents` section instead, because nesting it under `models.study` would have implied the `agent` profile is bound to the study role, which it isn't.
 

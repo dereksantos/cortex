@@ -163,7 +163,7 @@ func (cs *CortexSession) runSubagentStats(ctx context.Context, sa tools.Subagent
 	// the way from tools.Lookup) — never the package-level tools.Study/.Agent
 	// vars, so sessions (and tests) with different config never see each
 	// other's overrides.
-	sa.Bounds = cs.Config.subagentBounds(sa.Role, sa.Bounds)
+	sa = cs.configuredProfile(sa)
 	req := cs.subagentRequest(sa, seed)
 	if !cs.quiet {
 		// The banner sits in the same column as the subagent's tool lines:
@@ -273,6 +273,13 @@ func (cs *CortexSession) dispatcherFor(sa tools.Subagent) AgentDispatcher {
 		out, _, err := tools.Execute(ctx, call, cs)
 		if err != nil {
 			return "Error: " + err.Error()
+		}
+		// Untrusted web content taints the turn no matter which loop read it
+		// (issue #102): the subagent's next bash call, and the coder's, both
+		// meet the raised bar. coderDispatcher (loop.go) does the same for the
+		// coder's own calls.
+		if tools.ObservationIsUntrustedContent(out) {
+			cs.recordUntrustedContent(call.Function.Name)
 		}
 		return out
 	})

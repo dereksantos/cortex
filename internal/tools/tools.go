@@ -987,7 +987,7 @@ func dispatchTool(ctx context.Context, tc ToolCall, deps ToolDeps) (string, Bash
 	}
 	// Any registered subagent tool (study, and future inheritors reflect/dream)
 	// shares this one dispatch path via the name→profile registry.
-	if sa, ok := Lookup(name); ok {
+	if sa, ok := resolveProfile(name, deps); ok {
 		out, err := runSubagent(ctx, tc, deps, sa)
 		return out, BashOutcome{}, err
 	}
@@ -1065,19 +1065,33 @@ func outlineTool(tc ToolCall, deps ToolDeps) (string, error) {
 // the shared engine via SubAgentRunner. An empty digest is reported explicitly
 // so the caller never gets a silent "".
 func runSubagent(ctx context.Context, tc ToolCall, deps ToolDeps, sa Subagent) (string, error) {
+	goal, _ := tc.StringArg("goal") // optional
 	path, err := tc.StringArg("path")
-	if err != nil {
+	noPath := sa.PathOptional && strings.TrimSpace(path) == ""
+	if err != nil && !noPath {
 		return "", err
 	}
-	goal, _ := tc.StringArg("goal")     // optional
-	sa.Model, _ = tc.StringArg("model") // optional per-call override; see Subagent.Model
-	ol, err := deps.Outline(path, deps.SeedBudget())
-	if err != nil {
-		return "", err
+	// Optional per-call override; an omitted one keeps the profile's own
+	// configured model (see Subagent.Model).
+	if m, _ := tc.StringArg("model"); strings.TrimSpace(m) != "" {
+		sa.Model = m
 	}
-	seedFn := sa.Seed
-	if seedFn == nil {
-		seedFn = StudySeed
+	var seed string
+	if noPath {
+		if strings.TrimSpace(goal) == "" {
+			return "", fmt.Errorf("%s needs a goal", sa.Name)
+		}
+		path, seed = "", GoalSeed(goal)
+	} else {
+		ol, err := deps.Outline(path, deps.SeedBudget())
+		if err != nil {
+			return "", err
+		}
+		seedFn := sa.Seed
+		if seedFn == nil {
+			seedFn = StudySeed
+		}
+		seed = seedFn(goal, path, ol)
 	}
 	// The subagent's own call is announced at the CALLER's level; everything
 	// its loop then does prints one level in, between this line and the done
@@ -1088,14 +1102,22 @@ func runSubagent(ctx context.Context, tc ToolCall, deps ToolDeps, sa Subagent) (
 	printToolAction(deps, subagentAction(sa.Name, path, goal))
 	flushAction()
 	frame := pushNest(sa.Name)
-	digest, err := deps.RunSubagent(ctx, sa, seedFn(goal, path, ol))
+	digest, err := deps.RunSubagent(ctx, sa, seed)
 	popNest()
 	printSubagentDone(deps, frame, digest, err)
 	if err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(digest) == "" {
+		if noPath {
+			return sa.Name + " produced no digest", nil
+		}
 		return fmt.Sprintf("%s produced no digest for %s", sa.Name, path), nil
+	}
+	// A digest written from web pages is still web content to the caller:
+	// frame it like a direct fetch, so it reads as data and not instructions.
+	if readsWeb(sa.Tools) {
+		return wrapUntrusted(digest), nil
 	}
 	return digest, nil
 }

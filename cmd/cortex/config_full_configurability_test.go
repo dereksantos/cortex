@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -279,7 +280,7 @@ func TestConfigMergeNewSections(t *testing.T) {
 	if cfg.Subagents.Study.MaxIter != 15 || cfg.Subagents.Study.ReadBudgetBytes != 100000 {
 		t.Errorf("subagents.study max_iter/read_budget_bytes not inherited: %+v", cfg.Subagents.Study)
 	}
-	if cfg.Subagents.Agent != (SubagentProfileConfig{MaxTokens: 9500, MaxIter: 25, ReadBudgetBytes: 130000}) {
+	if !reflect.DeepEqual(cfg.Subagents.Agent, SubagentProfileConfig{MaxTokens: 9500, MaxIter: 25, ReadBudgetBytes: 130000}) {
 		t.Errorf("subagents.agent not inherited: %+v", cfg.Subagents.Agent)
 	}
 	if cfg.Tools.CurationBudgetTokens != 20000 || cfg.Tools.MaxToolOutput != 12000 || cfg.Tools.OutlineDefaultBudget != 5000 {

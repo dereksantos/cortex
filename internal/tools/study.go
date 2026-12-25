@@ -54,6 +54,32 @@ type Subagent struct {
 	// (cmd/cortex CortexSession.runSubagentStats), not per-profile, so the
 	// cap holds even if a profile's Tools includes a subagent tool.
 	DepthCap int
+
+	// PathOptional marks a profile whose work may not be about a path at all
+	// (a config-declared web researcher, say): a call without "path" seeds it
+	// with the goal alone, and no outline is built. Study and Agent always
+	// need a path and leave it false.
+	PathOptional bool
+}
+
+// ProfileResolver is the optional deps capability behind config-declared
+// profiles: the session resolves a tool name to the profile its own config
+// defines. It is consulted before the process-wide registry, and never
+// changes it, so two sessions with different configs can't see each other's
+// profiles.
+type ProfileResolver interface {
+	SubagentProfile(name string) (Subagent, bool)
+}
+
+// resolveProfile finds the profile behind a tool name: the session's own
+// first, then the registered built-ins.
+func resolveProfile(name string, deps ToolDeps) (Subagent, bool) {
+	if r, ok := deps.(ProfileResolver); ok {
+		if sa, ok := r.SubagentProfile(name); ok {
+			return sa, true
+		}
+	}
+	return Lookup(name)
 }
 
 // AsTool returns the profile's dispatchable tool declaration.
@@ -249,6 +275,83 @@ func StudySeed(goal, path, ol string) string {
 		b.WriteString("No outline was available for this path; use grep and read_file to explore.\n")
 	}
 	return b.String()
+}
+
+// GoalSeed is the opening message for a call that names no path.
+func GoalSeed(goal string) string {
+	return "GOAL: " + strings.TrimSpace(goal) + "\n"
+}
+
+// grantable is every tool a config-declared profile (or a study/agent tools
+// override) may be given. Left out on purpose: the subagent tools (no
+// recursion), remove_path, writing or forgetting memory, and the tools that
+// act on the coder's own context (recall, context_*, scan_landscape).
+var grantable = []Tool{OutlineTool, GrepTool, ReadFile, WriteFile, EditFile, ApplyPatch, Bash,
+	WebSearchTool, FetchURLTool, MemoryReadTool, MemorySearchTool}
+
+// GrantTools resolves configured tool names to declarations. Asking for either
+// file-edit tool grants both: tools.edit_format leaves exactly one live per
+// session, so a profile keeps its edit tool whichever one that is.
+func GrantTools(names []string) ([]Tool, error) {
+	want := map[string]bool{}
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		found := false
+		for _, t := range grantable {
+			found = found || t.Function.Name == n
+		}
+		if !found {
+			return nil, fmt.Errorf("tool %q can't be granted to a subagent; available: %s", n, strings.Join(grantableNames(), ", "))
+		}
+		want[n] = true
+	}
+	if want[FunctionEditFile] || want[FunctionApplyPatch] {
+		want[FunctionEditFile], want[FunctionApplyPatch] = true, true
+	}
+	var out []Tool
+	for _, t := range grantable {
+		if want[t.Function.Name] {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+func grantableNames() []string {
+	names := make([]string, len(grantable))
+	for i, t := range grantable {
+		names[i] = t.Function.Name
+	}
+	return names
+}
+
+// Mutates reports whether any of ts can change files or run commands: the
+// tools tools.enable_agent=false keeps away from every subagent.
+func Mutates(ts []Tool) bool {
+	for _, t := range ts {
+		if WritesFiles(t.Function.Name) || t.Function.Name == FunctionBash {
+			return true
+		}
+	}
+	return false
+}
+
+// readsWeb reports whether a profile can pull in untrusted web content.
+func readsWeb(ts []Tool) bool {
+	for _, t := range ts {
+		if t.Function.Name == FunctionWebSearch || t.Function.Name == FunctionFetchURL {
+			return true
+		}
+	}
+	return false
+}
+
+// NewProfileTool declares the tool a config-declared profile is called through.
+func NewProfileTool(name, description string) Tool {
+	return newTool(name, description, objectSchema(map[string]any{
+		"goal": stringProp("What the subagent should do or find out. It sees only this, not the conversation, so state it fully."),
+		"path": stringProp("Optional: a file or directory the work is about. The subagent starts with its outline."),
+	}, "goal"))
 }
 
 // AllowOf builds the execution allowlist from a profile's offered tools — the
