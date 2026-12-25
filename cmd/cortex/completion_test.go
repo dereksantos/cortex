@@ -82,7 +82,7 @@ func TestCompletionRegistersWhenSourced(t *testing.T) {
 		want  string
 	}{
 		{"bash", func(script, _ string) []string {
-			return []string{"--norc", "--noprofile", "-c", "source " + script + " && complete -p cortex"}
+			return []string{"--norc", "--noprofile", "-c", "source '" + filepath.ToSlash(script) + "' && complete -p cortex"}
 		}, "-o default -F _cortex"},
 		{"zsh", func(script, dir string) []string {
 			return []string{"-f", "-c", "autoload -U compinit && compinit -u -d " + filepath.Join(dir, "zcompdump") +
