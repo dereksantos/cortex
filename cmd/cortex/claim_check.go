@@ -66,6 +66,7 @@ type statusClaim struct {
 const (
 	tokTestCmd  = "testcmd"
 	tokBuildCmd = "buildcmd"
+	tokTestName = "testname" // a code span naming one test
 	tokCode     = "codespan"
 	tokQuote    = "quotedtext"
 )
@@ -73,6 +74,7 @@ const (
 var (
 	inlineCodeRe  = regexp.MustCompile("`+([^`]+)`+")
 	quotedRe      = regexp.MustCompile(`"[^"]*"|“[^”]*”`)
+	testNameRe    = regexp.MustCompile(`^(?:Test[A-Z_]|test_)\w+$`)
 	listMarkerRe  = regexp.MustCompile(`^(?:[-*+•]|\d+[.)])\s+`)
 	uncheckedRe   = regexp.MustCompile(`^\[ \]`)
 	checkedRe     = regexp.MustCompile(`^\[[xX]\]\s*`)
@@ -99,7 +101,7 @@ var (
 
 	passVerb    = `(?:pass|passes|passed|passing|succeed|succeeds|succeeded|green|successful|exit(?:s|ed)? (?:with )?(?:code |status )*0)`
 	claimAux    = `((?: (?:now|also|still|all|both|again|successfully|cleanly|have|has|is|are|were|was))*)`
-	testPassRe  = regexp.MustCompile(`\b(testcmd|test suite|tests?|suite)( (?:in|for|from|under) \S+)?(?:, including [^,]{1,80},)?` + claimAux + `(?: ?[:—–-])? ` + passVerb + `\b`)
+	testPassRe  = regexp.MustCompile(`\b(testcmd|testname|test suite|tests?|suite)( (?:in|for|from|under) \S+)?(?:, including [^,]{1,80},)?` + claimAux + `(?: ?[:—–-])? ` + passVerb + `\b`)
 	buildPassRe = regexp.MustCompile(`\b(buildcmd|build)` + claimAux + `(?: ?[:—–-])? ` + passVerb + `\b|\b(?:code|project|package|everything|it) (?:(?:now|also|still) )*(?:builds|compiles)\b`)
 
 	// claimFollowRe is what may come after the verb. Anything else means the
@@ -190,7 +192,7 @@ func narrowsTests(subject, before string) bool {
 	if subject == tokTestCmd {
 		return false
 	}
-	if subject == "test" {
+	if subject == "test" || subject == tokTestName {
 		return true
 	}
 	number := false
@@ -301,6 +303,9 @@ func commandToken(code string, testCmds, buildCmds []string) string {
 		if code == c {
 			return tokBuildCmd
 		}
+	}
+	if testNameRe.MatchString(code) {
+		return tokTestName
 	}
 	return tokCode
 }

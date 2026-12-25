@@ -43,6 +43,8 @@ func TestFindStatusClaims_Tests(t *testing.T) {
 		{"All tests in `pkg/a` pass, and the tests pass for the parser.", "subset"},
 		{"The new test passes.", "subset"},
 		{"All tests in `check.sh` pass.", "subset"},
+		{"The change is complete and `test_total` now passes.", "subset"},
+		{"`TestTotal` still fails, but all tests pass.", ""},
 		{"All tests, including `test_total`, now pass.", "whole"},
 		{"I ran the tests.", "ran"},
 		{"After running the full test suite, the change looks good.", "ran"},
