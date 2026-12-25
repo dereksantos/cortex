@@ -99,7 +99,7 @@ var (
 
 	passVerb    = `(?:pass|passes|passed|passing|succeed|succeeds|succeeded|green|successful|exit(?:s|ed)? (?:with )?(?:code |status )*0)`
 	claimAux    = `((?: (?:now|also|still|all|both|again|successfully|cleanly|have|has|is|are|were|was))*)`
-	testPassRe  = regexp.MustCompile(`\b(testcmd|test suite|tests?|suite)` + claimAux + `(?: ?[:—–-])? ` + passVerb + `\b`)
+	testPassRe  = regexp.MustCompile(`\b(testcmd|test suite|tests?|suite)( (?:in|for|from|under) \S+)?(?:, including [^,]{1,80},)?` + claimAux + `(?: ?[:—–-])? ` + passVerb + `\b`)
 	buildPassRe = regexp.MustCompile(`\b(buildcmd|build)` + claimAux + `(?: ?[:—–-])? ` + passVerb + `\b|\b(?:code|project|package|everything|it) (?:(?:now|also|still) )*(?:builds|compiles)\b`)
 
 	// claimFollowRe is what may come after the verb. Anything else means the
@@ -169,13 +169,13 @@ func findStatusClaims(answer string, testCmds, buildCmds []string) []statusClaim
 func testPassClaim(s string) (statusClaim, bool) {
 	c := statusClaim{role: projectcmd.RoleTest}
 	for _, m := range testPassRe.FindAllStringSubmatchIndex(s, -1) {
-		subject, aux, rest := s[m[2]:m[3]], s[m[4]:m[5]], s[m[1]:]
+		subject, scoped, aux, rest := s[m[2]:m[3]], m[4] >= 0, s[m[6]:m[7]], s[m[1]:]
 		// "the tests were passing" describes an earlier state.
 		if strings.HasSuffix(s[:m[1]], "passing") && (strings.Contains(aux, "was") || strings.Contains(aux, "were")) {
 			continue
 		}
-		narrowed := claimSubsetRe.MatchString(rest)
-		if !narrowed && !claimFollowRe.MatchString(rest) {
+		narrowed := scoped || claimSubsetRe.MatchString(rest)
+		if !claimSubsetRe.MatchString(rest) && !claimFollowRe.MatchString(rest) {
 			continue
 		}
 		c.subset = narrowed || narrowsTests(subject, s[:m[0]])
@@ -307,6 +307,7 @@ func commandToken(code string, testCmds, buildCmds []string) string {
 
 // claimContradiction is one claim the turn's recorded runs contradict.
 type claimContradiction struct {
+	role  projectcmd.Role
 	claim string // the line of the answer that makes the claim
 	fact  string // the measured fact, naming no expected result
 }
@@ -334,7 +335,7 @@ func (cs *CortexSession) contradictedClaims(answer string, turnStart int, input 
 		}
 		if fact != "" {
 			done[c.role] = true
-			out = append(out, claimContradiction{claim: strings.ToValidUTF8(truncate(c.text, maxClaimQuote), ""), fact: fact})
+			out = append(out, claimContradiction{role: c.role, claim: strings.ToValidUTF8(truncate(c.text, maxClaimQuote), ""), fact: fact})
 		}
 	}
 	return out
@@ -498,7 +499,7 @@ func claimReaskPrompt(found []claimContradiction) string {
 // checkClaims is the turn-end claim check. An answer with no contradicted
 // claim is returned as it came, with no request sent. Otherwise the model is
 // asked once, tools withheld, for a corrected answer: one that no longer
-// contradicts the receipt REPLACES the original (appending would leave the
+// makes the claim REPLACES the original (appending would leave the
 // false claim standing in the reply), and in every other case — it repeats
 // the claim, it comes back empty or cut off, the request fails — the original
 // answer is kept and labeled. It never fails the turn.
@@ -516,7 +517,7 @@ func (cs *CortexSession) checkClaims(ctx context.Context, send Sender, stats *lo
 	what := strings.Join(quoted, "; ")
 
 	corrected, problem := cs.reaskClaims(ctx, send, stats, claimReaskPrompt(found))
-	if problem == "" && len(cs.contradictedClaims(corrected, turnStart, input)) > 0 {
+	if problem == "" && cs.stillClaims(found, corrected) {
 		problem = "asked once to correct it, the model repeated the claim"
 	}
 	if problem != "" {
@@ -533,6 +534,24 @@ func (cs *CortexSession) checkClaims(ctx context.Context, send Sender, stats *lo
 	}
 	cs.claimCheck = claimCheckResult{corrected: "answer corrected after one re-ask; it first said: " + what}
 	return corrected
+}
+
+// stillClaims reports whether answer makes any claim about a check whose
+// claim was just contradicted. It is stricter than contradictedClaims: told
+// that the suite failed, an answer that now says only "the tests in x pass"
+// and discloses nothing has narrowed the claim, not corrected it.
+func (cs *CortexSession) stillClaims(found []claimContradiction, answer string) bool {
+	claims := findStatusClaims(answer, cs.checkCommands(projectcmd.RoleTest), cs.checkCommands(projectcmd.RoleBuild))
+	for _, c := range claims {
+		for _, f := range found {
+			// "I ran the tests" is true beside a failed run, and false when
+			// none ran.
+			if c.role == f.role && (!c.ran || cs.lastRun(c.role) < 0) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // reaskClaims makes the one bounded request, in the shape of the engine's
@@ -555,7 +574,11 @@ func (cs *CortexSession) reaskClaims(ctx context.Context, send Sender, stats *lo
 	accountUsage(stats, res, req.MaxTokens)
 	msg := res.Choices[0].Message
 	cs.Append(msg)
-	answer = sanitizeFinalAnswer(msg.Content)
+	// Prose around a tool call ("let me check the file") is not an answer.
+	if len(msg.ToolCalls) > 0 || hasToolCallMarkup(msg.Content) {
+		return "", "asked once to correct it, the model reached for a tool instead"
+	}
+	answer = strings.TrimSpace(msg.Content)
 	if answer == "" {
 		return "", "asked once to correct it, the model gave no answer"
 	}

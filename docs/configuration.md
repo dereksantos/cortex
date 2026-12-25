@@ -977,7 +977,23 @@ JSON key, listing files changed (`git diff --stat` plus untracked files),
 the exit codes of the model's own runs of the project's test/build
 commands (`not run:` when the run was refused or blocked), and the files
 the format hook failed on; it is saved as a transcript note and never
-shown to the model (issue #219).
+shown to the model (issue #219), except as follows.
+
+**When the answer contradicts the receipt** (issue #221). An answer that says
+the tests or the build pass when the last recorded run exited non-zero, or
+that the tests pass or were run when none ran, is sent back to the model
+once, tools withheld, with the claim and the measured fact. If the new answer
+drops the claim, it becomes the reply and the receipt notes the correction.
+Otherwise (the claim is repeated, or the request fails) the original reply is
+kept, the turn still succeeds, and the reply is labeled `answer contradicts
+the receipt: …`: on `cortex turn`'s stderr and under its
+`receipt_contradiction` JSON key, in the serve turn response under the same
+key, under the receipt in the REPL, at the end of a Discord reply, and with
+the receipt in the transcript note and the journal. In a plan run each step's
+answer is checked against that step's runs. The check uses no model and has
+no switch; a project with no known test or build command is never checked,
+and doubtful cases (a claim about some of the tests, or a turn that also ran
+a command the receipt cannot read, such as a pipeline) are left alone.
 
 **The mode switch.** `tools.post_edit_hook` controls how much the hook
 does: `"off"` (nothing runs), `"format"` (only the per-file format command

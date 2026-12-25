@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- An answer that claims passing tests or a passing build the turn's own runs
+  contradict is sent back to the model once; if it is not corrected, it is
+  labeled in the REPL, on stderr, and under `receipt_contradiction` in
+  `--json` (#221).
+
 ## [0.5.0] - 2026-10-24
 
 ### Security
