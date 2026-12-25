@@ -62,8 +62,7 @@ connect unless something is actually listening there.
 **`"openrouter"`** (case-insensitive, `Config.isOpenRouter()`). Setting it
 turns on:
 
-- the curated free-model default (see below) when no `models.code` /
-  `models.study` is pinned;
+- the curated free-model default (see below) when no `models.code` is pinned;
 - OpenRouter usage accounting on responses (`Usage.Include`);
 - the OpenRouter reasoning-effort wire dialect instead of
   `chat_template_kwargs`;
@@ -78,6 +77,17 @@ detection; an endpoint that doesn't serve it (a bare Ollama or
 and expects `models.<role>.window` to be set by hand. There is no
 Anthropic-native or Ollama-native request path in `cmd/cortex` — every
 backend receives the same OpenAI-style chat-completions request body.
+
+### Starting on a model that's loaded
+
+On a fleet router that describes itself (switchboard's `x-fleet` headers), a session checks at startup that its models are up:
+
+- **The code model isn't loaded:** the session uses the router's default model, or another loaded coding model, and says so. The config file isn't changed, and `/model <name>` switches back.
+- **It's still loading:** the session keeps it and tells you.
+- **A pinned helper model isn't up:** that job uses the code model.
+- **Nothing suitable is up, or the router doesn't answer:** nothing changes.
+
+Each code-model switch is journaled (`model.substitution`). `network.self_heal: false` turns this off; the benchmark runners set it, so a run fails on a missing model instead of measuring a different one.
 
 ### `backend.fleet_control` — load the model `/model` switches to
 
@@ -171,11 +181,11 @@ A backend requiring a key with none resolved is not rejected locally —
 `cortex` sends the request and reports the provider's own auth error (e.g.
 OpenRouter's `401 No cookie auth credentials found`).
 
-## The two agent roles
+## The code model
 
-`code` drives the interactive/headless agent. `study` drives the `study`
-subagent, the summarizer, and the shell-risk classifier. They typically
-point at the same model. A third role, `embed`, is parsed but **reserved**
+`models.code` is the one model you configure. Subagents and helper calls use
+it too, unless you pin one to another model (see "Which model a job runs on").
+A second role, `embed`, is parsed but **reserved**
 — nothing on a live path resolves it yet (kept for a future semantic
 `memory_search`). Five other role names that used to appear in older
 configs or docs (`hard-code`, `reason`, `fast`, `rerank`, `tools`) are
@@ -192,8 +202,7 @@ Minimal pinned example:
     "key_env": "OPENROUTER_API_KEY"
   },
   "models": {
-    "code":  { "model": "qwen/qwen3-coder", "window": 131072 },
-    "study": { "model": "deepseek/deepseek-r1" }
+    "code": { "model": "qwen/qwen3-coder", "window": 131072 }
   }
 }
 ```
@@ -237,7 +246,7 @@ seats a backend wins:
    entry `cortex-openrouter`. Saved as `backend.type: "openrouter"`,
    `backend.endpoint: "https://openrouter.ai/api/v1"`, and
    `backend.key_env` / `backend.key_service` naming where the key lives
-   (the key itself is never written), and `models.code`/`models.study`
+   (the key itself is never written), and `models.code`
    seeded from the curated table's top pick.
 2. **A local model server** (`cmd/cortex/bootstrap_local.go`), probed
    concurrently with a 2s deadline for the whole listing phase: Ollama
@@ -276,8 +285,8 @@ because servers report exact counts such as 14.8B for a "14b"), by
 parameter count, with coding models (`coder`, `devstral`, `codestral` in
 the name) counted double and known tool-calling families (`qwen`,
 `gpt-oss`, `llama3`, `mistral`, `granite`, `glm`) counted 1.5x; then
-oversized models, smallest first. Both `models.code` and `models.study` are
-set to the pick.
+oversized models, smallest first. `models.code` is set to the pick; every
+other job runs on it too.
 
 **Window.** The RAM tier's code window (8k / 32k / 32k / 64k / 128k),
 capped by the model's own context length and — on LM Studio and llama.cpp
@@ -333,8 +342,7 @@ The saved file:
 {
   "backend": { "type": "ollama", "endpoint": "http://localhost:11434/v1" },
   "models": {
-    "code":  { "model": "cortex-qwen2.5-coder:14b-32k", "window": 32768 },
-    "study": { "model": "cortex-qwen2.5-coder:14b-32k", "window": 32768 }
+    "code": { "model": "cortex-qwen2.5-coder:14b-32k", "window": 32768 }
   }
 }
 ```
@@ -442,13 +450,13 @@ default to today's hardcoded value.
 | `max_tokens` | Per-request output-token cap. Defaults: 16384 (code), 8192 (study). |
 | `temperature` | Overrides `backend`/global temperature for this role. |
 | `key_env` / `key_service` | Per-role auth override (see Auth above). |
-| `thinking` | Reasoning-effort intent — `false`/`true` (legacy bool), a level string (`"off"`/`"on"`/`"omit"`/`"low"`/`"medium"`/`"high"`), or `{"budget": N}`. See `docs/thinking-models.md`. Both live roles default to `"on"`. `"omit"` is the explicit send-nothing state: it sends no reasoning field at all, and the catalog/fleet cannot override it (unlike every other ask) — use it for providers or models that reject the reasoning parameter (an endpoint with parameter checks enabled 404s on it). It differs from leaving `thinking` unset, which still applies the role's default (`"on"`). |
+| `thinking` | Reasoning-effort intent — `false`/`true` (legacy bool), a level string (`"off"`/`"on"`/`"omit"`/`"low"`/`"medium"`/`"high"`), or `{"budget": N}`. See `docs/thinking-models.md`. It defaults to `"on"`. `"omit"` is the explicit send-nothing state: it sends no reasoning field at all, and the catalog/fleet cannot override it (unlike every other ask) — use it for providers or models that reject the reasoning parameter (an endpoint with parameter checks enabled 404s on it). It differs from leaving `thinking` unset, which still applies the role's default (`"on"`). |
 | `vision` | Whether this role's model accepts **image input** (issue #216). A request carrying image content parts is only sent when the resolved verdict is true; a text-only model gets a clear error naming it, never a silent drop. Precedence: explicit `true`/`false` always wins; else, on an OpenRouter backend, the live model catalog's declared input modalities for the bound id (the startup `ListModels` the preflight already makes — an entry listing `image` input is accepted, one that doesn't is refused); else, still OpenRouter-only, the model id's capability tags (a `vision`-tagged id, e.g. one containing `vision`, `-vl-`, or `llava`); anywhere else, unset means false. The same ordering decides a `/model` switch (from the listing the session holds), so the switch and the role binding can't disagree. |
-| `request_timeout_sec` | Per-request HTTP timeout for this role's model calls. Precedence: this field → `CORTEX_COMPAT_TIMEOUT_SEC` (env) → the historical default (10 min for the coder/subagent transport path, `models.study`'s summarizer/shell-risk sub-calls included). |
+| `request_timeout_sec` | Per-request HTTP timeout for this role's model calls. Precedence: this field → `CORTEX_COMPAT_TIMEOUT_SEC` (env) → the historical default (10 min). |
 | `max_send_attempts` | Retry ceiling for a transient failure (transport error, 429/5xx) on this role's calls. Default 3. |
 | `retry_backoff_ms` | Base linear-backoff delay between retries (`attempt × retry_backoff_ms`). Default 500ms. |
 
-`request_timeout_sec`/`max_send_attempts`/`retry_backoff_ms` only exist under `models.code` and `models.study` — the coder's own turn and the `agent` subagent (which runs on the coder's live model) use `models.code`'s values; the `study` subagent plus the summarizer and shell-risk classifier (both of which build their sub-LLM client from the `study` binding) use `models.study`'s.
+These three are set on `models.code`. Every job that runs on the coder's model inherits them.
 
 ## `subagents.*` — subagent profiles
 
@@ -469,8 +477,8 @@ default to today's hardcoded value.
 | `seed_budget_tokens` | 6000 | Outline budget used to seed EITHER profile before its loop starts (shared — one constant, not per-profile, hence this lives at the top level rather than duplicated under `.study`/`.agent`/`.learn`/`.learn_user`). |
 | `study.max_tokens` / `study.max_iter` / `study.read_budget_bytes` | 8192 / 12 / 96000 | The `study` subagent's output-token cap, tool-call iteration cap, and cumulative read-byte budget. |
 | `agent.max_tokens` / `agent.max_iter` / `agent.read_budget_bytes` | 8192 / 20 / 128000 | The `agent` subagent's same three bounds. |
-| `learn.max_tokens` / `learn.max_iter` / `learn.read_budget_bytes` | 8192 / 12 / 96000 | The background learning-loop subagent's (`docs/learning-loop.md`) same three bounds — a separate section from `.study` even though `learn` also runs on the study role's model binding (see below), since the two profiles' bounds are independently tunable. |
-| `learn_user.max_tokens` / `learn_user.max_iter` / `learn_user.read_budget_bytes` | 4096 / 8 / 32000 | The cross-project promotion subagent's (`docs/cross-source-learning.md` piece 1's promotion half, `cmd/cortex/learn_user.go`) same three bounds — a separate section from `.learn` even though both run on the study role's model binding: `learn_user`'s per-call seed is one candidate group's notes (small), not a whole capture-window digest, so lower defaults than `.learn`. |
+| `learn.max_tokens` / `learn.max_iter` / `learn.read_budget_bytes` | 8192 / 12 / 96000 | The background learning-loop subagent's (`docs/learning-loop.md`) same three bounds — a separate section from `.study` since the two profiles' bounds are independently tunable. |
+| `learn_user.max_tokens` / `learn_user.max_iter` / `learn_user.read_budget_bytes` | 4096 / 8 / 32000 | The cross-project promotion subagent's (`docs/cross-source-learning.md` piece 1's promotion half, `cmd/cortex/learn_user.go`) same three bounds — a separate section from `.learn`: `learn_user`'s per-call seed is one candidate group's notes (small), not a whole capture-window digest, so lower defaults than `.learn`. |
 
 ### Changing a built-in profile
 
@@ -507,7 +515,18 @@ Each entry becomes a tool the coder can call by that name. It takes a `goal`, an
 - Web content read by a subagent taints the turn exactly as if the coder had read it, and the digest of a profile with web tools reaches the coder framed as untrusted data.
 - A project config overrides a user config's profile of the same name field by field.
 
-**Naming honesty**: this section configures PROFILES (the `study`, `agent`, `learn`, and `learn_user` subagents), not model roles — despite the name overlap with `models.study`, `subagents.agent` does **not** run on a "study" or "agent" role binding. The `agent` profile runs on the **coder's own live model** by default (an optional per-call `model` argument on the `agent` tool call can pin a different one); `learn` and `learn_user` both run on the **study role's binding**, exactly like `study` itself (neither has a coder session to inherit from — both can run from a scheduled loop firing with no coder turn live at all). The original audit sketched this as `models.study.subagent.{study,agent}`; it landed as a top-level `subagents` section instead, because nesting it under `models.study` would have implied the `agent` profile is bound to the study role, which it isn't.
+### Which model a job runs on
+
+Subagents and helper calls run on the **code model**: the one the session is using right now, so they always land on a loaded model and follow `/model`. Pin one job to another model with `subagents.<name>.model`, where `<name>` is `study`, `agent`, `learn`, `learn_user`, a declared profile, or one of two helper calls that take only a model:
+
+- `summarizer` condenses compacted history and oversized shell output.
+- `shell_risk` classifies shell commands the safe path doesn't cover.
+
+Both always run with reasoning off. The others can set `thinking` (the same forms as `models.code.thinking`); unset, they keep the coder's.
+
+A pinned model that shares the code model's GPU slot (`swap_group`) evicts it on every call, so startup warns about it. Even on the same model, a server with one slot has to re-read the coder's prompt after a helper call; pin small, frequent jobs such as `shell_risk` to an always-on model if that's slow.
+
+**`models.study` is deprecated.** One block used to set the model for `study`, `learn`, `learn_user`, `summarizer` and `shell_risk` together. It still does, with a warning, unless a job has its own `subagents.<name>.model`. To migrate, delete it, or move its model to the jobs that need it.
 
 ## `limits.*` — assorted byte/count ceilings
 
@@ -958,7 +977,23 @@ JSON key, listing files changed (`git diff --stat` plus untracked files),
 the exit codes of the model's own runs of the project's test/build
 commands (`not run:` when the run was refused or blocked), and the files
 the format hook failed on; it is saved as a transcript note and never
-shown to the model (issue #219).
+shown to the model (issue #219), except as follows.
+
+**When the answer contradicts the receipt** (issue #221). An answer that says
+the tests or the build pass when the last recorded run exited non-zero, or
+that the tests pass or were run when none ran, is sent back to the model
+once, tools withheld, with the claim and the measured fact. If the new answer
+drops the claim, it becomes the reply and the receipt notes the correction.
+Otherwise (the claim is repeated, or the request fails) the original reply is
+kept, the turn still succeeds, and the reply is labeled `answer contradicts
+the receipt: …`: on `cortex turn`'s stderr and under its
+`receipt_contradiction` JSON key, in the serve turn response under the same
+key, under the receipt in the REPL, at the end of a Discord reply, and with
+the receipt in the transcript note and the journal. In a plan run each step's
+answer is checked against that step's runs. The check uses no model and has
+no switch; a project with no known test or build command is never checked,
+and doubtful cases (a claim about some of the tests, or a turn that also ran
+a command the receipt cannot read, such as a pipeline) are left alone.
 
 **The mode switch.** `tools.post_edit_hook` controls how much the hook
 does: `"off"` (nothing runs), `"format"` (only the per-file format command
@@ -1114,7 +1149,7 @@ ignored, not errors — the same forward-compatible behavior
 | `CORTEX_HOME` | Redirects the whole user-level state tree (`config.json`, journal, session registry) off `~/.cortex`. |
 | `CORTEX_LOOP_STREAM` | `0`/`false`/`no`/`off` disables token streaming. |
 | `CORTEX_LOOP_RENDER` | `0`/`false`/`no`/`off` disables the rendered/anchored turn UI, falling back to raw streaming. |
-| `CORTEX_LOOP_STUDY_WINDOW` | Overrides the `study` subagent's context window. |
+| `CORTEX_LOOP_STUDY_WINDOW` | Overrides the summarizer's context window. |
 | `CORTEX_STUDY_REPS` | Rep count for `cortex study-eval` (dev/CI, not needed for normal use). `CORTEX_NAV_REPS` is a deprecated alias, still honored as a fallback. |
 | `CORTEX_STUDY_PROBE_TIMEOUT` | Per-probe wall-clock cap, in seconds, for `cortex study-eval` — a thrashing probe fails fast instead of hanging the gate. Default `300`. |
 | `CORTEX_HUGOT_ONNX` | Picks a specific ONNX variant for the local embedder. |

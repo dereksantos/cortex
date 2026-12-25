@@ -125,6 +125,10 @@ func newPivotEvalSession(t *testing.T, backend *pivotEvalBackend, window int) *C
 		Messages: []Message{{Role: RoleSystem, Content: "sys"}},
 		Tools:    tools.All,
 	}}
+	// The backend is a fixed script for the coder alone. Point the summarizer
+	// at a closed port so an outline fold fails and leaves the outline as it
+	// is, instead of consuming one of the coder's replies.
+	cs.Study = ModelSpec{Model: "none", Endpoint: "http://127.0.0.1:1", MaxSendAttempts: 1}
 	cs.ws = cs.newWorkingSet(1)
 	cs.StartTranscript()
 	if cs.transcript == nil {

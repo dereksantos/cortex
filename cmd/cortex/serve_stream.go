@@ -131,6 +131,6 @@ func handleTurnStream(mgr *SessionManager) http.HandlerFunc {
 		// Explicit field-by-field construction — see serve_turn.go's handleTurn
 		// for why this isn't a bare type conversion (TurnResult.StopReason,
 		// M6.4).
-		_ = sseEvent(w, flusher, "result", turnResponse{Reply: result.Reply, Interrupted: result.Interrupted})
+		_ = sseEvent(w, flusher, "result", turnResponse{Reply: result.Reply, Interrupted: result.Interrupted, ReceiptContradiction: result.Contradiction})
 	}
 }

@@ -39,7 +39,7 @@ func TestHelpCommands(t *testing.T) {
 	}
 	tests := map[string]string{
 		"/compact": "distill the session via study, freeing context",
-		"/model":   "show the code/study model bindings, or switch the coding model",
+		"/model":   "show which models are in use, or switch the coding model",
 		"/hook":    "turn the post-edit hook down or off for this session (never raises it)",
 	}
 	for name, want := range tests {

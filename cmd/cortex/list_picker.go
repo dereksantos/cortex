@@ -158,16 +158,15 @@ func newModelPicker(cs *CortexSession) *listPicker {
 		if id == cs.Request.Model {
 			roles = append(roles, "code, current")
 		}
-		if id == cs.Study.Model {
-			roles = append(roles, "study")
+		if jobs := cs.jobsOn(id); len(jobs) > 0 {
+			roles = append(roles, strings.Join(jobs, ", "))
 		}
 		if len(roles) > 0 {
 			text += "  (" + strings.Join(roles, "; ") + ")"
 		}
 		items = append(items, pickItem{ID: id, Text: text})
 	}
-	title := fmt.Sprintf("switch the code model — code: %s @ %s · study: %s @ %s",
-		cs.Request.Model, cs.Request.BaseURL, cs.Study.Model, cs.Study.Endpoint)
+	title := fmt.Sprintf("switch the code model — now %s @ %s", cs.Request.Model, cs.Request.BaseURL)
 	return newListPicker(title, items, 0)
 }
 

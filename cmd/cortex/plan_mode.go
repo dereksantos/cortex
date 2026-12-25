@@ -185,6 +185,11 @@ type PlanRunResult struct {
 	// plan run surfaces what each turn left in the workspace exactly as a
 	// single turn does. Empty when no turn measured anything.
 	Receipt string
+	// Contradiction carries every executed turn's contradiction label (issue
+	// #221's TurnResult.Contradiction), one per line in run order. The run's
+	// own Reply is the harness's per-step report, not the steps' answers, so
+	// each label is about a step's answer.
+	Contradiction string
 }
 
 // addReceipt appends one turn's "tests changed" receipt (issue #141) to the
@@ -220,6 +225,17 @@ func (r *PlanRunResult) addTurnReceipt(receipt string) {
 		r.Receipt += "\n"
 	}
 	r.Receipt += receipt
+}
+
+// addContradiction is addReceipt for the claim check's labels (issue #221).
+func (r *PlanRunResult) addContradiction(label string) {
+	if label == "" {
+		return
+	}
+	if r.Contradiction != "" {
+		r.Contradiction += "\n"
+	}
+	r.Contradiction += label
 }
 
 // TurnWithPlan runs the plan-then-execute path for a multi-part task:
@@ -289,6 +305,7 @@ func (cs *CortexSession) TurnWithPlan(ctx context.Context, task string, attachme
 		receipts.addReceipt(res.TestReceipt)
 		receipts.addLintReceipt(res.LintReceipt)
 		receipts.addTurnReceipt(res.Receipt)
+		receipts.addContradiction(res.Contradiction)
 		return res, turnErr
 	}
 	// reportTurn is the checklist-carrying turn this run uses for the
@@ -303,6 +320,7 @@ func (cs *CortexSession) TurnWithPlan(ctx context.Context, task string, attachme
 		receipts.addReceipt(res.TestReceipt)
 		receipts.addLintReceipt(res.LintReceipt)
 		receipts.addTurnReceipt(res.Receipt)
+		receipts.addContradiction(res.Contradiction)
 		return res, turnErr
 	}
 	defer func() {
@@ -332,6 +350,7 @@ func (cs *CortexSession) TurnWithPlan(ctx context.Context, task string, attachme
 		out.TestReceipt = receipts.TestReceipt
 		out.LintReceipt = receipts.LintReceipt
 		out.Receipt = receipts.Receipt
+		out.Contradiction = receipts.Contradiction
 	}()
 
 	// --- 1. Planning turn -----------------------------------------------
@@ -399,6 +418,12 @@ func (cs *CortexSession) TurnWithPlan(ctx context.Context, task string, attachme
 	checkGated := true
 	checkSkipNote := ""
 	baseCmd, baseOut, baseOk, baseNote := cs.runProjectCheck(ctx)
+	if baseCmd != "" {
+		// The harness tested the project itself, and the steps are told how
+		// it went, so a step may truthfully say the tests pass without
+		// running them (issue #221's claim check).
+		cs.receiptRanEarlier = true
+	}
 	// "Clean" means the command actually RAN and exited 0: cmdLine non-empty
 	// and ok. A timed-out (or otherwise skipped) baseline — ok=true but
 	// cmdLine=="" — is NOT clean: the baseline tells us nothing about the

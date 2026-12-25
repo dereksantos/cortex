@@ -407,6 +407,10 @@ func (b *discordBot) runTurn(channelID, input string) {
 	if strings.TrimSpace(reply) == "" {
 		reply = "(no reply)"
 	}
+	// Issue #221: the reply is all a Discord user sees, so the label rides it.
+	if turnErr == nil && res.Contradiction != "" {
+		reply += "\n\n⚠️ " + res.Contradiction
+	}
 	b.send(channelID, reply)
 
 	// Reply sent — bound the session without making the user wait. Still
@@ -706,8 +710,7 @@ func (b *discordBot) modelText(channelID, name string) string {
 		return "⚠️ " + err.Error()
 	}
 	if name == "" {
-		return fmt.Sprintf("code:  %s @ %s\nstudy: %s @ %s",
-			ms.cs.Request.Model, ms.cs.Request.BaseURL, ms.cs.Study.Model, ms.cs.Study.Endpoint)
+		return ms.cs.describeBindings()
 	}
 	ms.cs.SetModel(name)
 	return "code model → " + name

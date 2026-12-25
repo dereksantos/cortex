@@ -285,7 +285,7 @@ decisions:
    pending an OpenRouter-backend probe.
 2. **Sub-call pin-off: in place functionally, one caveat.** Summarizer +
    shell-risk judge hardcode `enable_thinking:false` at client
-   construction (tool_deps.go), independent of the study role's ON
+   construction (tool_deps.go), independent of the coder's ON
    default — but the pin is template-kwargs-only; on an OpenRouter
    backend it would go silently inert (no `Reasoning{Enabled:false}`
    equivalent at those two sites). Study subagent deliberately NOT

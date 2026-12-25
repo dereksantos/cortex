@@ -263,9 +263,9 @@ func (cs *CortexSession) captureTurn(userMsg string, turnMsgs []Message) {
 	// to the model's reply, which stays verbatim. It is the STORED receipt
 	// (cs.receipt, computed by turn.go before captureTurn for a tools-ran
 	// turn, or by an earlier turn if this is a captureTurn test that skipped
-	// the compute) rendered here. Best-effort: a turn that measured nothing
+	// the compute), in its recorded form (the claim label included). Best-effort: a turn that measured nothing
 	// adds nothing.
-	if receipt := cs.receipt.render(); receipt != "" {
+	if receipt := cs.receipt.record(); receipt != "" {
 		if outcome == "" {
 			outcome = receipt
 		} else {

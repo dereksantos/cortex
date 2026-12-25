@@ -59,8 +59,11 @@ func TestModelsEndpointReturnsRolesAndFleet(t *testing.T) {
 	if _, ok := got.Fleet["coder"]; !ok {
 		t.Errorf("Fleet missing discovered model %q: %+v", "coder", got.Fleet)
 	}
-	if _, ok := got.Roles[roleStudy]; !ok {
-		t.Errorf("Roles missing role %q — expected every known role bound, even unconfigured ones", roleStudy)
+	if _, ok := got.Roles[roleEmbed]; !ok {
+		t.Errorf("Roles missing role %q — expected every live role bound, even unconfigured ones", roleEmbed)
+	}
+	if _, ok := got.Roles[roleStudy]; ok {
+		t.Error("the retired study role must not be shown when config doesn't set it")
 	}
 }
 
