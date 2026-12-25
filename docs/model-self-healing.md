@@ -33,6 +33,7 @@ Classes:
 | Class | Trigger | Healable by model swap? |
 |---|---|---|
 | `model-missing` | 404; 400/404 bodies naming an unknown/invalid model or "no endpoints" | **yes** |
+| `not-loaded` | 409 from a fleet router: another model holds the slot | on a fleet router |
 | `rate-limited` | 429 (after transport retries exhausted) | **yes** |
 | `server` | 5xx (after transport retries exhausted) | **yes** |
 | `auth` | 401 / 403 | no — the key is broken, not the model |
@@ -77,8 +78,12 @@ The config file is **never rewritten** — same posture as the startup
 preflight: heal the process, tell the user, let them decide whether to
 change the pin.
 
-Non-OpenRouter backends never ladder (there is no free suite behind an
-Ollama endpoint); they still get classification and diagnosis.
+Other backends never ladder (there is no free suite behind an Ollama
+endpoint); they still get classification and diagnosis. The exception is a
+fleet router that describes itself (`x-fleet` headers): when it refuses a
+request because the model was swapped out (409, class `not-loaded`),
+`fleet_heal.go` waits for the model or continues on another loaded coding
+model. It never triggers a swap.
 
 ### 3. Startup preflight covers pinned models (`preflight.go`)
 
