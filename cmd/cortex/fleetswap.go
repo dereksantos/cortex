@@ -174,18 +174,23 @@ func (fs *fleetSwap) run(ctx context.Context, model string) error {
 		_, _ = fmt.Fprintln(fs.out, style.Paint(fmt.Sprintf("%s is loaded on %s", model, s.Silicon), style.Dim))
 		return nil
 	}
-	s, code, err = fs.fc.load(ctx, model)
-	if err != nil {
-		_, _ = fmt.Fprintln(fs.out, style.Paint("could not load "+model+": "+err.Error(), style.Warn))
-		return fmt.Errorf("%w: %s: %v", errFleetLoadFailed, model, err)
-	}
-	if code >= 300 {
-		msg := s.Error
-		if msg == "" {
-			msg = fmt.Sprintf("fleet control returned HTTP %d", code)
+	// Already on its way in (a wait stopped by Ctrl-C, or another session asked
+	// first): join that swap. A second load would be refused as "already
+	// swapping" and read as a failure.
+	if s.Loading != model {
+		s, code, err = fs.fc.load(ctx, model)
+		if err != nil {
+			_, _ = fmt.Fprintln(fs.out, style.Paint("could not load "+model+": "+err.Error(), style.Warn))
+			return fmt.Errorf("%w: %s: %v", errFleetLoadFailed, model, err)
 		}
-		_, _ = fmt.Fprintln(fs.out, style.Paint("could not load "+model+": "+msg, style.Warn))
-		return fmt.Errorf("%w: %s: %s", errFleetLoadFailed, model, msg)
+		if code >= 300 {
+			msg := s.Error
+			if msg == "" {
+				msg = fmt.Sprintf("fleet control returned HTTP %d", code)
+			}
+			_, _ = fmt.Fprintln(fs.out, style.Paint("could not load "+model+": "+msg, style.Warn))
+			return fmt.Errorf("%w: %s: %s", errFleetLoadFailed, model, msg)
+		}
 	}
 	from := s.From
 	start := time.Now()

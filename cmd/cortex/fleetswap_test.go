@@ -353,3 +353,35 @@ func TestFleetSwapRefusalIsDefiniteAndReadyIsOnePredicate(t *testing.T) {
 		t.Error("another model loaded is not ready for north")
 	}
 }
+
+// TestFleetSwapJoinsLoadInProgress: asking again for a model that is already
+// loading (Ctrl-C stopped the first wait) waits for that load. Switchboard
+// refuses a second one with "slot is already swapping".
+func TestFleetSwapJoinsLoadInProgress(t *testing.T) {
+	defer style.ForceColor(false)()
+	polls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			t.Error("a load already in progress must not be requested again")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"slot cuda is already swapping"}`))
+			return
+		}
+		polls++
+		s := fleetSlot{Model: "north", State: "loading", Loading: "north", Silicon: "RTX 3090"}
+		if polls > 2 {
+			s = fleetSlot{Model: "north", State: "ready", Loaded: "north", IsLoaded: true, Silicon: "RTX 3090"}
+		}
+		_ = json.NewEncoder(w).Encode(s)
+	}))
+	t.Cleanup(srv.Close)
+	var out bytes.Buffer
+	fs := newFleetSwap(fleetControlFor(&Config{Backend: Backend{FleetControl: srv.URL}}), &out, false)
+	fs.tick, fs.poll, fs.timeout = time.Millisecond, time.Millisecond, 5*time.Second
+	if err := fs.run(context.Background(), "north"); err != nil {
+		t.Fatalf("run: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "north ready on RTX 3090") {
+		t.Errorf("want the ready line, got:\n%s", out.String())
+	}
+}
