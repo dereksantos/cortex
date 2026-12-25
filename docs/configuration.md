@@ -210,7 +210,7 @@ Minimal pinned example:
 ### Zero-config story
 
 With `backend.type` set to `"openrouter"` and **no** `models` block at all,
-both roles default to the top entry of the curated free-model table
+the code model defaults to the top entry of the curated free-model table
 (`cmd/cortex/curated.go` — currently `qwen/qwen3-coder:free`, a
 large-context coder model):
 
