@@ -119,6 +119,9 @@ user-layer one wholesale rather than merging key by key. With
 - `key_service` — a macOS Keychain service name, read via
   `security find-generic-password -s <service> -w`. Used only if `key_env`
   is unset or its variable is empty.
+- Model discovery (`/model/info`, behind `cortex model`, `cortex turn`, and
+  the web UI model list) sends the backend-level key the same way, as a
+  `Bearer` token, so it works against a LiteLLM proxy with a master key.
 - Per-role `models.<role>.key_env` / `key_service` override
   `backend.key_env` / `backend.key_service` for that role only.
 
@@ -676,6 +679,19 @@ The rendered index is injected at turn start alongside the memory index
 Study/Learn/Agent subagent profiles are seeded from their own static system
 prompt and never see it. `/context` surfaces it as a `skills` row (░ glyph)
 in the grid legend when non-empty.
+
+### The built-in default skill
+
+Beyond filesystem discovery, Cortex ships one built-in default skill —
+`writing-config` — embedded in the binary (`cmd/cortex/default_skills.go`).
+It appears in the turn-start index like any discovered skill, but its
+`SKILL.md` is served from the embedded text (a `read_file` of the virtual
+path `<default skills>/writing-config/SKILL.md` returns the body without
+touching the filesystem). A filesystem skill named `writing-config` in any
+discovery root **shadows** the built-in (the same name-collision rule:
+first definition wins), so a project can replace it with its own playbook.
+The `skills.enabled` kill-switch hides the default skill too — when
+disabled, the index is empty and the `read_file` intercept is not reached.
 
 ## `attribution.*` — commit and PR attribution markers
 
