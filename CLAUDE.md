@@ -293,6 +293,13 @@ the model-driven memory tools
   Study's read set plus `write_file`/`edit_file`/`bash`, depth cap 1, Risky
   shell treated as Blocked inside it. Runs as the coder's current model by
   default (optional per-call `model` arg); config gate `tools.enable_agent`.
+- Subagent profiles are configurable (issue #327, `cmd/cortex/subagent_profiles.go`):
+  `subagents.profiles.<name>` declares a new one (description, system prompt,
+  tools, bounds, model), offered to the coder as its own tool; `subagents.study`
+  and `subagents.agent` can override the built-ins the same way. Resolved per
+  session from a copy (`tools.ProfileResolver`), never by changing the registry.
+  All tool gates hold, and web content a subagent reads taints the turn
+  (`dispatcherFor`, `cmd/cortex/study.go`) as if the coder had read it.
 - The built-in system prompt (`cmd/cortex/prompt.go`) is six short,
   language-neutral working principles, capped at 4,000 composed characters
   (`TestSystemPromptSizeBudget`); harness text the model sees — system,
