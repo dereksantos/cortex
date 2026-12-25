@@ -5,7 +5,7 @@ go 1.26.0
 // Pinned to the patch level that carries the stdlib security fixes
 // govulncheck tracks; CI (test.yml, release.yml) pins the same version.
 // Bump all three together.
-toolchain go1.27.3
+toolchain go1.27.5
 
 require (
 	charm.land/glamour/v2 v2.0.1
@@ -41,11 +41,11 @@ require (
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
 	github.com/viterin/partial v1.1.0 // indirect
-	github.com/xo/terminfo v1.3.0 // indirect
+	github.com/xo/terminfo v1.3.1 // indirect
 	github.com/yuin/goldmark v1.8.7 // indirect
 	github.com/yuin/goldmark-emoji v1.0.6 // indirect
 	golang.org/x/crypto v0.58.0 // indirect
 	golang.org/x/exp v0.0.0-20261014143641-f0251eb4aa3e // indirect
-	golang.org/x/sync v0.24.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 )
