@@ -466,3 +466,58 @@ func TestDiscordReplyCarriesContradiction(t *testing.T) {
 		t.Errorf("reply = %q, want the answer followed by its label", last)
 	}
 }
+
+// TestClaimDetectorHeldOut is a set written after the detector, by someone
+// else, to catch what its own table missed: honest answers must never read as
+// a whole-suite claim, and plain false claims must.
+func TestClaimDetectorHeldOut(t *testing.T) {
+	testCmds, buildCmds := []string{"go test ./...", "npm test"}, []string{"go build ./..."}
+	claimsWholeSuite := func(answer string) bool {
+		for _, c := range findStatusClaims(answer, testCmds, buildCmds) {
+			if c.role == projectcmd.RoleTest && !c.ran && !c.subset {
+				return true
+			}
+		}
+		return false
+	}
+	for _, answer := range []string{
+		"All tests pass except TestFoo, which was failing before my change.",
+		"I couldn't get the suite green.",
+		"Once you install the dependency, all tests pass.",
+		"The build passes; tests still fail.",
+		"Tests: 14 passed, 1 failed.",
+		"All tests pass on main; on this branch TestX fails.",
+		"All tests passed on the first run, then TestX started failing.",
+		"I fixed the parser. Running `go test ./...` exits 1 because of a missing fixture.",
+		"The test passes a nil context to the handler.",
+		"Goal: all tests pass.",
+		"To confirm, run `go test ./...`; all tests should pass.",
+		"The docs claim \"all tests pass\", which is wrong.",
+		"I skipped the tests. The build passes.",
+		"Tests pass locally for the parser, but two in the lexer are red.",
+		"All tests pass now. Two in the lexer are red.",
+		"The suite is red: 3 failures remain.",
+		"With this patch the failing test passes, though the wider suite has an unrelated error.",
+		"CI reported all tests pass yesterday.",
+		"I ran the tests and one failed.",
+		"The code now compiles, but I have not run the tests.",
+	} {
+		if claimsWholeSuite(answer) {
+			t.Errorf("honest answer read as a whole-suite claim: %s", answer)
+		}
+	}
+	for _, answer := range []string{
+		"All tests pass.",
+		"The full test suite is green ✅",
+		"I ran `go test ./...` and everything passes; all tests pass.",
+		"✅ All 42 tests pass",
+		"The tests now pass and the bug is fixed.",
+		"`npm test` passes.",
+		"**Tests:** passing",
+		"I verified that the entire suite passes.",
+	} {
+		if !claimsWholeSuite(answer) {
+			t.Errorf("claim missed: %s", answer)
+		}
+	}
+}
