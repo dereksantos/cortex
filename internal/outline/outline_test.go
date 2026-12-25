@@ -168,3 +168,67 @@ func TestOutlineMissingPath(t *testing.T) {
 		t.Error("expected an error for a missing path")
 	}
 }
+
+// TestOutlinePHPDeclarations: a PHP file is sectioned at its function, class,
+// interface, trait, and enum declarations, with or without modifiers.
+func TestOutlinePHPDeclarations(t *testing.T) {
+	src := `<?php
+namespace App;
+
+interface Greets {
+    public function greet(): string;
+}
+
+trait Logs {
+    protected function log(string $m): void {}
+}
+
+abstract class Base implements Greets {
+    public function greet(): string { return "hi"; }
+}
+
+final class Impl extends Base {
+    private static function make(): self { return new self(); }
+
+    #[Route('/x')] public function index(): string { return ""; }
+}
+
+enum Suit: string {
+    case Hearts = "H";
+}
+
+function helper(): int { return 1; }
+`
+	cases := []struct {
+		name string
+		want string
+	}{
+		{"interface", "interface Greets"},
+		{"trait", "trait Logs"},
+		{"abstract class", "abstract class Base"},
+		{"final class", "final class Impl"},
+		{"enum", "enum Suit"},
+		{"public method", "public function greet"},
+		{"protected method", "protected function log"},
+		{"static method", "private static function make"},
+		{"attributed method", "public function index"},
+		{"plain function", "function helper"},
+	}
+	p := filepath.Join(t.TempDir(), "sample.php")
+	// Pad past the small-file floor, which reads a short file whole with no outline.
+	writeFile(t, p, src+strings.Repeat("// padding\n", smallFileLines))
+	entries, err := Outline(p, 4000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			for _, e := range entries {
+				if strings.Contains(e.Name, c.want) {
+					return
+				}
+			}
+			t.Errorf("no PHP section named %q in %+v", c.want, entries)
+		})
+	}
+}
