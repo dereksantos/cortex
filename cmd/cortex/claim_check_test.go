@@ -9,11 +9,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/dereksantos/cortex/internal/projectcmd"
+	"github.com/dereksantos/cortex/internal/registry"
 )
 
 // TestFindStatusClaims_Tests pins what reads as a claim about the tests.
@@ -394,5 +397,62 @@ func TestContradictionSurfaces(t *testing.T) {
 				t.Errorf("receipt_contradiction = %v (present %v), want %q", got, ok, label)
 			}
 		})
+	}
+}
+
+// contradictedTurnFactory builds sessions whose turn edits a file, claims the
+// tests pass without running them, and repeats the claim when asked.
+func contradictedTurnFactory(t *testing.T, root string) sessionFactory {
+	return func() *CortexSession {
+		cs := &CortexSession{quiet: true, Request: CortexArgs{}.Request(), workspace: mustWorkspace(t, root), deleteRoot: root}
+		script := multiTurnScriptedSender([]*AgentResponse{
+			respWithCalls([]ToolCall{writeFileCall("w1", "main.txt", "x\n")}),
+			respWithAnswer("All tests pass."),
+		})
+		cs.senderOverride = SenderFunc(func(ctx context.Context, req *AgentRequest) (*AgentResponse, bool, error) {
+			// Set here because attaching the project re-discovers the commands.
+			cs.projectCommands.Test = projectcmd.Command{Cmd: "failcheck"}
+			return script.Send(ctx, req)
+		})
+		return cs
+	}
+}
+
+func TestServeCarriesContradiction(t *testing.T) {
+	root := t.TempDir()
+	reg := &fakeRegistry{projects: map[string]registry.Project{"blog": {Name: "blog", Root: root}}}
+	for _, path := range []string{"/turn", "/turn/stream"} {
+		t.Run(path, func(t *testing.T) {
+			mgr := newTestSessionManager(t, reg, contradictedTurnFactory(t, root))
+			ts := newTestServeServer(t, newServeMux(reg, mgr, "", "", testLoopsStore(t), newRunningSet()))
+			defer ts.Close()
+			created, err := mgr.Create("blog")
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			resp, err := http.Post(ts.URL+"/api/projects/blog/sessions/"+created.ID()+path, "application/json", strings.NewReader(`{"input":"update main.txt"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(body), `"receipt_contradiction":"answer contradicts the receipt`) {
+				t.Errorf("response %s has no receipt_contradiction", body)
+			}
+		})
+	}
+}
+
+func TestDiscordReplyCarriesContradiction(t *testing.T) {
+	mgr := newTestSessionManager(t, &fakeRegistry{}, contradictedTurnFactory(t, t.TempDir()))
+	api := newFakeDiscordAPI()
+	newDiscordBot(mgr, api, "", "").runTurn("chan1", "update main.txt")
+	replies := api.sentTo("chan1")
+	last := replies[len(replies)-1]
+	if !strings.HasPrefix(last, "All tests pass.") || !strings.Contains(last, "answer contradicts the receipt") {
+		t.Errorf("reply = %q, want the answer followed by its label", last)
 	}
 }
