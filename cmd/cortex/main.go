@@ -969,8 +969,10 @@ func main() {
 				picker := newModelPicker(session)
 				if err := inspectSession(editor, picker); err == nil && picker.Accepted() {
 					if id := picker.SelectedID(); id != "" && id != session.Request.Model {
+						prev := session.Request.Model
 						session.SetModel(id)
 						fmt.Println(style.Paint("code model -> "+id, style.Dim))
+						typeAhead = switchFleetModel(session, editor, id, prev)
 					}
 				}
 				continue
@@ -980,8 +982,10 @@ func main() {
 					session.Request.Model, session.Request.BaseURL,
 					session.Study.Model, session.Study.Endpoint)
 			} else {
+				prev := session.Request.Model
 				session.SetModel(name)
 				fmt.Printf("code model -> %s\n", name)
+				typeAhead = switchFleetModel(session, editor, name, prev)
 			}
 			continue
 		}
