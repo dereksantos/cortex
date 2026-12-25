@@ -15,7 +15,7 @@ import (
 )
 
 func TestUnknownCommandFailsLoud(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "cortex")
+	bin := filepath.Join(t.TempDir(), exeName("cortex"))
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build cortex: %v\n%s", err, out)
 	}

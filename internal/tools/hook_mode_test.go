@@ -333,7 +333,7 @@ func TestPerCallHookSkip(t *testing.T) {
 
 // TestPostEditHookRealTimeout drives the REAL timeout path (no stub):
 // project.command_timeout_sec = 1s (tools.Configure) and a format command
-// that actually sleeps 5s. runHookDirect must cut it off at ~1s with
+// that actually sleeps 30s. runHookDirect must cut it off at ~1s with
 // errHookTimeout, and the hook note must name the command AND the budget
 // ("sleep timed out after 1s"). The edit still succeeds and the file is
 // left as written.
@@ -346,19 +346,23 @@ func TestPostEditHookRealTimeout(t *testing.T) {
 	t.Chdir(root)
 	writeRepoFile(t, filepath.Join(root, "go.mod"), "module t\n\ngo 1.26\n")
 	cmds := projectcmd.Commands{
-		Format: projectcmd.Command{Cmd: "sleep 5", PerFile: true, Extends: []string{".go"}, Source: "config.json"},
+		Format: projectcmd.Command{Cmd: "sleep 30", PerFile: true, Extends: []string{".go"}, Source: "config.json"},
 	}
 
 	start := time.Now()
-	elapsed, out, err := runHookDirect(context.Background(), []string{"sleep", "5"}, root)
+	elapsed, out, err := runHookDirect(context.Background(), []string{"sleep", "30"}, root)
 	if !errors.Is(err, errHookTimeout) {
 		t.Fatalf("runHookDirect err = %v, want errHookTimeout", err)
 	}
-	if elapsed < time.Second || elapsed > 2*time.Second {
-		t.Fatalf("elapsed = %v, want between 1s and 2s", elapsed)
+	// The property is that the 1s budget, not something else, cut a 30s sleep
+	// short. Neither bound sits on the budget itself: a timer may fire a hair
+	// early (CI saw 999.988ms) and a loaded runner may be slow to kill.
+	const atLeast, cutOff = 500 * time.Millisecond, 15 * time.Second
+	if elapsed < atLeast || elapsed > cutOff {
+		t.Fatalf("elapsed = %v, want between %v and %v", elapsed, atLeast, cutOff)
 	}
-	if wall := time.Since(start); wall > 2*time.Second {
-		t.Fatalf("real wall time = %v, want <= ~2s (the budget must cut the sleep off)", wall)
+	if wall := time.Since(start); wall > cutOff {
+		t.Fatalf("real wall time = %v, want <= %v (the budget must cut the sleep off)", wall, cutOff)
 	}
 	_ = out
 

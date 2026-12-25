@@ -28,6 +28,22 @@ type turnTestBackend struct {
 	maxSeen int
 	count   int
 	srv     *httptest.Server
+
+	// overlap, when set, replaces the fixed hold: each request waits for a
+	// second one to be in flight (newOverlapTestBackend).
+	overlap     chan struct{}
+	overlapWait time.Duration
+}
+
+// newOverlapTestBackend holds every request until two are in flight at once,
+// or until wait passes. Overlap is then a fact about the server under test,
+// not about how fast the runner delivered the second request (issue #293).
+func newOverlapTestBackend(t *testing.T, wait time.Duration) *turnTestBackend {
+	t.Helper()
+	b := newTurnTestBackend(t)
+	b.overlap = make(chan struct{})
+	b.overlapWait = wait
+	return b
 }
 
 func newTurnTestBackend(t *testing.T) *turnTestBackend {
@@ -40,12 +56,22 @@ func newTurnTestBackend(t *testing.T) *turnTestBackend {
 		if b.active > b.maxSeen {
 			b.maxSeen = b.active
 		}
+		if b.overlap != nil && b.active == 2 {
+			close(b.overlap)
+		}
 		b.mu.Unlock()
 
 		// Give a genuine race a real window to land in: without the
 		// per-session mutex, two turns fired concurrently on the same
 		// session would both be mid-flight here at once.
-		time.Sleep(20 * time.Millisecond)
+		if b.overlap == nil {
+			time.Sleep(20 * time.Millisecond)
+		} else {
+			select {
+			case <-b.overlap:
+			case <-time.After(b.overlapWait):
+			}
+		}
 
 		b.mu.Lock()
 		b.active--
@@ -87,7 +113,7 @@ func TestTurnEndpointRunsTurnAgainstLiveSession(t *testing.T) {
 	root := t.TempDir()
 	reg := &fakeRegistry{projects: map[string]registry.Project{"blog": {Name: "blog", Root: root}}}
 	backend := newTurnTestBackend(t)
-	mgr := NewSessionManager(reg, turnTestSessionFactory(backend))
+	mgr := newTestSessionManager(t, reg, turnTestSessionFactory(backend))
 	ts := newTestServeServer(t, newServeMux(reg, mgr, "", "", testLoopsStore(t), newRunningSet()))
 	defer ts.Close()
 
@@ -142,7 +168,7 @@ func TestTurnEndpointResumesSessionNotLiveOnThisManager(t *testing.T) {
 	reg := &fakeRegistry{projects: map[string]registry.Project{"blog": {Name: "blog", Root: root}}}
 
 	firstBackend := newTurnTestBackend(t)
-	firstMgr := NewSessionManager(reg, turnTestSessionFactory(firstBackend))
+	firstMgr := newTestSessionManager(t, reg, turnTestSessionFactory(firstBackend))
 	created, err := firstMgr.Create("blog")
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -151,7 +177,7 @@ func TestTurnEndpointResumesSessionNotLiveOnThisManager(t *testing.T) {
 	created.cs.transcript.Close() // simulate the creating process (and its fslock) going away
 
 	secondBackend := newTurnTestBackend(t)
-	secondMgr := NewSessionManager(reg, turnTestSessionFactory(secondBackend))
+	secondMgr := newTestSessionManager(t, reg, turnTestSessionFactory(secondBackend))
 	ts := newTestServeServer(t, newServeMux(reg, secondMgr, "", "", testLoopsStore(t), newRunningSet()))
 	defer ts.Close()
 
@@ -218,7 +244,7 @@ func TestTurnEndpointResumeBusyReturns409(t *testing.T) {
 	id := cs.SessionID
 	t.Cleanup(func() { _ = cs.transcript.Close() })
 
-	freshMgr := NewSessionManager(reg, hermeticSessionFactory())
+	freshMgr := newTestSessionManager(t, reg, hermeticSessionFactory())
 	ts := newTestServeServer(t, newServeMux(reg, freshMgr, "", "", testLoopsStore(t), newRunningSet()))
 	defer ts.Close()
 
@@ -239,7 +265,7 @@ func TestTurnEndpointResumeBusyReturns409(t *testing.T) {
 
 func TestTurnEndpointUnknownSessionReturns404(t *testing.T) {
 	reg := &fakeRegistry{projects: map[string]registry.Project{"blog": {Name: "blog", Root: t.TempDir()}}}
-	mgr := NewSessionManager(reg, hermeticSessionFactory())
+	mgr := newTestSessionManager(t, reg, hermeticSessionFactory())
 	ts := newTestServeServer(t, newServeMux(reg, mgr, "", "", testLoopsStore(t), newRunningSet()))
 	defer ts.Close()
 
@@ -261,7 +287,7 @@ func TestTurnEndpointRejectsForeignHost(t *testing.T) {
 	root := t.TempDir()
 	reg := &fakeRegistry{projects: map[string]registry.Project{"blog": {Name: "blog", Root: root}}}
 	backend := newTurnTestBackend(t)
-	mgr := NewSessionManager(reg, turnTestSessionFactory(backend))
+	mgr := newTestSessionManager(t, reg, turnTestSessionFactory(backend))
 	ts := newTestServeServer(t, newServeMux(reg, mgr, "", "", testLoopsStore(t), newRunningSet()))
 	defer ts.Close()
 
@@ -288,7 +314,7 @@ func TestTurnEndpointSameSessionSerializes(t *testing.T) {
 	root := t.TempDir()
 	reg := &fakeRegistry{projects: map[string]registry.Project{"blog": {Name: "blog", Root: root}}}
 	backend := newTurnTestBackend(t)
-	mgr := NewSessionManager(reg, turnTestSessionFactory(backend))
+	mgr := newTestSessionManager(t, reg, turnTestSessionFactory(backend))
 	ts := newTestServeServer(t, newServeMux(reg, mgr, "", "", testLoopsStore(t), newRunningSet()))
 	defer ts.Close()
 
@@ -342,8 +368,8 @@ func TestTurnEndpointSameSessionSerializes(t *testing.T) {
 func TestTurnEndpointDifferentSessionsRunConcurrently(t *testing.T) {
 	root := t.TempDir()
 	reg := &fakeRegistry{projects: map[string]registry.Project{"blog": {Name: "blog", Root: root}}}
-	backend := newTurnTestBackend(t)
-	mgr := NewSessionManager(reg, turnTestSessionFactory(backend))
+	backend := newOverlapTestBackend(t, 5*time.Second)
+	mgr := newTestSessionManager(t, reg, turnTestSessionFactory(backend))
 	ts := newTestServeServer(t, newServeMux(reg, mgr, "", "", testLoopsStore(t), newRunningSet()))
 	defer ts.Close()
 
@@ -384,7 +410,7 @@ func TestTurnEndpointDifferentSessionsRunConcurrently(t *testing.T) {
 	wg.Wait()
 
 	if got := backend.maxConcurrent(); got < 2 {
-		t.Errorf("backend saw max %d concurrent requests across TWO sessions, want >= 2 (turns on different sessions must not serialize)", got)
+		t.Errorf("second request never arrived while the first was in flight (max %d concurrent across TWO sessions, want 2): turns on different sessions must not serialize", got)
 	}
 	if got := backend.requests(); got != 2 {
 		t.Errorf("backend saw %d requests, want 2", got)

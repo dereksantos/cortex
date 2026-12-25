@@ -14,7 +14,7 @@ import (
 )
 
 func TestSubcommandHelpFlag(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "cortex")
+	bin := filepath.Join(t.TempDir(), exeName("cortex"))
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build cortex: %v\n%s", err, out)
 	}
@@ -35,8 +35,9 @@ func TestSubcommandHelpFlag(t *testing.T) {
 			t.Run(tc.sub+" "+flag, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
+				home := t.TempDir()
 				cmd := exec.CommandContext(ctx, bin, tc.sub, flag)
-				cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "NO_COLOR=1")
+				cmd.Env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home, "NO_COLOR=1")
 				// Scratch CWD so a subcommand that wrongly runs cannot write .cortex/ here.
 				cmd.Dir = t.TempDir()
 				var stdout, stderr strings.Builder
