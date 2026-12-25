@@ -463,7 +463,7 @@ func TestLoadMergedConfigUnknownRoleIgnoredWithWarning(t *testing.T) {
 func TestLoadMergedConfigKnownRolesOnlyProducesNoWarning(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
-	body := `{"models": {"code": {"model": "x"}, "study": {"model": "y"}, "embed": {"model": "z"}}}`
+	body := `{"models": {"code": {"model": "x"}, "embed": {"model": "z"}}}`
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}

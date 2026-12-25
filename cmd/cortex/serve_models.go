@@ -40,7 +40,7 @@ import (
 	"github.com/dereksantos/cortex/internal/registry"
 )
 
-// modelsResponse is GET /api/models' body: every known role's effective
+// modelsResponse is GET /api/models' body: every live role's effective
 // binding (Config.resolveBinding over the merged config + fleet), a
 // per-role Source naming where that binding came from (bindingSource,
 // webui_models.go — "configured"/"fleet-auto"/"unbound", the same
@@ -64,7 +64,7 @@ func handleModels(configPath string) http.HandlerFunc {
 		fleet := discoverFleet(r.Context(), cfg.backendEndpoint(), cfg.backendKey())
 		roles := make(map[string]ModelSpec, len(rolePolicies))
 		sources := make(map[string]string, len(rolePolicies))
-		for role := range rolePolicies {
+		for _, role := range cfg.shownRoles() {
 			spec := cfg.resolveBinding(role, fleet)
 			roles[role] = spec
 			sources[role] = bindingSource(cfg, role, spec)

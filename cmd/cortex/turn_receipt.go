@@ -36,9 +36,11 @@
 //     hook fixed it) do NOT record a file: the label says the formatter
 //     failed, and a file it formatted is not one.
 //
-// MEASUREMENT ONLY, by design: the receipt never blocks the turn, never
-// fails a tool call, never adds a finalize round, and never changes what
-// the model sees. It is computed at the end of turn.go, for a turn only
+// MEASUREMENT ONLY, by design: computing the receipt never blocks the turn,
+// never fails a tool call, and never changes what the model sees. One use of
+// the same runs does reach the model: an answer whose claim about the tests
+// or build they contradict gets a single re-ask (issue #221, claim_check.go),
+// and the outcome is recorded here (turnReceipt.claims). It is computed at the end of turn.go, for a turn only
 // when it ran tools (turnUsedTools — a planning turn or a tools-less turn
 // has nothing to measure and computes nothing), and rides TurnResult.Receipt
 // for a caller to surface. Every measurement degrades to silence: a
@@ -110,6 +112,11 @@ type turnReceipt struct {
 	// when the task has no checklist or the reply met every item — a turn
 	// with no missing-item fact renders no "checklist:" section.
 	checklistMissing []string
+	// claims is the claim check's outcome (issue #221, claim_check.go): a
+	// corrected answer adds one line to render(); a contradiction that
+	// stands is the answer's label, surfaced on TurnResult.Contradiction and
+	// added to the recorded form by record().
+	claims claimCheckResult
 }
 
 // receiptBash records one test/build command the model is about to run in
@@ -505,8 +512,9 @@ func boundStatLines(lines []string) []string {
 // "<role>: <command> (exit N, Ss)"), one "checklist:" section (the #220
 // step-2 fact — the task's checklist items the reply did not account for,
 // one per line; rendered after verification and omitted when the task has no
-// checklist or the reply met every item), and one "unformatted:" line (the
-// files the format hook reported a problem with, "; "-joined). The order is
+// checklist or the reply met every item), one "unformatted:" line (the
+// files the format hook reported a problem with, "; "-joined), and one line
+// for an answer the claim check had corrected (issue #221). The order is
 // fixed; a fact that measured nothing is omitted, and a receipt with no facts
 // renders "" (a turn with nothing to measure has no receipt).
 func (r turnReceipt) render() string {
@@ -548,7 +556,27 @@ func (r turnReceipt) render() string {
 		}
 		b.WriteString("unformatted: " + strings.Join(r.unformatted, "; ") + "\n")
 	}
+	if r.claims.corrected != "" {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(r.claims.corrected + "\n")
+	}
 	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// record is render() plus the contradiction label: the form the transcript
+// note and the journal keep. Callers of Turn get the label on its own field
+// (TurnResult.Contradiction), so render() leaves it out.
+func (r turnReceipt) record() string {
+	out := r.render()
+	if r.claims.contradiction == "" {
+		return out
+	}
+	if out != "" {
+		out += "\n\n"
+	}
+	return out + r.claims.contradiction
 }
 
 // renderVerificationLine renders one verification run's receipt line: a
@@ -573,6 +601,11 @@ func renderVerificationLine(v receiptVerification) string {
 // recorder from that turn must not leak into the next one (testwatchDrop's
 // lifecycle).
 func (cs *CortexSession) receiptDrop() {
+	if len(cs.receiptModelBash) > 0 || cs.receiptOpaqueAt > 0 {
+		cs.receiptRanEarlier = true
+	}
+	cs.receiptEdited, cs.receiptEditAt, cs.receiptOpaqueAt = false, 0, 0
+	cs.claimCheck = claimCheckResult{}
 	cs.receiptModelBash = nil
 	cs.receiptUnformatted = nil
 	cs.receipt = turnReceipt{}

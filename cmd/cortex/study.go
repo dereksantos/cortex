@@ -30,30 +30,19 @@ func (cs *CortexSession) SeedBudget() int {
 	return cs.Config.seedBudget()
 }
 
-// specForRole resolves a subagent profile's config-bound model spec. Only the
-// study role has a binding of its own (the reasoner tag, thinking ON); it is
-// also the fallback for any profile when there is no live coder request to
-// inherit from — see subagentRequest.
-func (cs *CortexSession) specForRole(role string) ModelSpec {
-	return cs.Study
-}
-
-// subagentRequest builds a profile's opening request. Study and Learn draw
-// from the study role binding (Learn, docs/learning-loop.md, has no "coder's
-// current model" to inherit in the first place — it can run with no coder
-// session live at all, e.g. a scheduled loop firing); any other profile
-// (agent) inherits the coder's live request — model, endpoint, key, and
-// effort wire fields, so it follows /model switches and defaults to running
-// as the model that spawned it. A per-call sa.Model (the agent tool's
-// optional "model" argument) then pins just the model name on that
-// binding — and when that pin actually diverges from the inherited model,
-// the inherited effort wire fields are cleared rather than silently carried
-// over to a different model (docs/thinking-models.md known seam bug #2):
-// they're re-derived to "on" only if the fleet says the pinned model can
-// actually reason (hybrid/levels/always), else left neutral (send nothing).
+// subagentRequest builds a profile's opening request. A subagent inherits the
+// coder's live request — model, endpoint, key, transport budget and effort wire
+// fields — so it runs on the model that is actually loaded and follows /model.
+// The exceptions are model_jobs.go's: a deprecated models.study binding, and a
+// model pinned by config or by the call (sa.Model). When a pin really diverges
+// from the inherited model, the inherited effort wire fields are cleared rather
+// than silently carried over to a different model (docs/thinking-models.md known
+// seam bug #2): they're re-derived to "on" only if the fleet says the pinned
+// model can actually reason (hybrid/levels/always), else left neutral. A
+// subagents.<name>.thinking setting has the last word.
 func (cs *CortexSession) subagentRequest(sa tools.Subagent, seed string) *AgentRequest {
 	dialect := dialectFor(cs.Config.isOpenRouter())
-	req := requestFor(cs.specForRole(sa.Role), sa.System, seed, sa.Tools, sa.Bounds.MaxTokens, dialect)
+	req := requestFor(cs.Study, sa.System, seed, sa.Tools, sa.Bounds.MaxTokens, dialect)
 	req.OmitReasoning = !cs.Config.keepReasoningEnabled()
 	// Subagents ride the same pinned upstream as the coder and report their
 	// cost the same way — otherwise a study/agent call is served by whatever
@@ -63,7 +52,7 @@ func (cs *CortexSession) subagentRequest(sa tools.Subagent, seed string) *AgentR
 		req.Usage = &usageInclude{Include: true}
 	}
 	inheritedModel := ""
-	if sa.Role != roleStudy && sa.Role != roleLearn && sa.Role != roleLearnUser && cs.Request != nil {
+	if !cs.usesLegacyStudy(sa.Role) && cs.Request != nil {
 		inheritedModel = cs.Request.Model
 		req.Model = cs.Request.Model
 		req.BaseURL = cs.Request.BaseURL
@@ -73,10 +62,6 @@ func (cs *CortexSession) subagentRequest(sa tools.Subagent, seed string) *AgentR
 		req.ChatTemplateKwargs = cs.Request.ChatTemplateKwargs
 		req.Reasoning = cs.Request.Reasoning
 		req.Temperature = cs.Request.Temperature
-		// P1: the agent profile runs on the coder's model, so it runs on the
-		// coder's transport budget too — not the study role's
-		// request_timeout_sec/max_send_attempts/retry_backoff_ms (see
-		// ModelSpec's doc comment in config.go).
 		req.Timeout = cs.Request.Timeout
 		req.MaxAttempts = cs.Request.MaxAttempts
 		req.Backoff = cs.Request.Backoff
@@ -90,6 +75,9 @@ func (cs *CortexSession) subagentRequest(sa tools.Subagent, seed string) *AgentR
 			}
 			applyEffort(req, dialect, effort)
 		}
+	}
+	if th := cs.Config.subagentConfig(sa.Role).Thinking; !th.IsZero() {
+		applyEffort(req, dialect, th)
 	}
 	return req
 }

@@ -153,7 +153,7 @@ func runTurnCLI(args []string) {
 			// LintReceipt (issue #129 piece 3) and Receipt (issue #219) ride
 			// the same mapping, so the non-JSON stderr and --json surfaces
 			// cover --plan exactly like a single turn.
-			res = TurnResult{Reply: plan.Reply, Interrupted: errors.Is(planErr, context.Canceled), TestReceipt: plan.TestReceipt, LintReceipt: plan.LintReceipt, Receipt: plan.Receipt}
+			res = TurnResult{Reply: plan.Reply, Interrupted: errors.Is(planErr, context.Canceled), TestReceipt: plan.TestReceipt, LintReceipt: plan.LintReceipt, Receipt: plan.Receipt, Contradiction: plan.Contradiction}
 			turnErr = planErr
 		} else {
 			res, turnErr = session.Turn(ctx, a.input)
@@ -197,6 +197,12 @@ func turnJSON(res TurnResult, sessionID string, turnErr error) map[string]any {
 	// workspace, measured, not claimed.
 	if res.Receipt != "" {
 		out["receipt"] = res.Receipt
+	}
+	// Issue #221: the reply claims something the receipt contradicts, and a
+	// re-ask did not fix it. "reply" is the model's own words, so a driver
+	// must read this key before trusting them.
+	if res.Contradiction != "" {
+		out["receipt_contradiction"] = res.Contradiction
 	}
 	// Issue #117: a turn that recovered from a mid-turn provider
 	// failure succeeded, so err is nil and the failure was otherwise
@@ -258,6 +264,10 @@ func reportTurnText(stdout, stderr io.Writer, turnErr error, res TurnResult, ses
 	// receipt is a harness-level fact like the lint receipt above.
 	if res.Receipt != "" {
 		fmt.Fprintln(stderr, res.Receipt)
+	}
+	// Issue #221: the label for a reply the receipt contradicts.
+	if res.Contradiction != "" {
+		fmt.Fprintln(stderr, res.Contradiction)
 	}
 	if res.LastError != nil {
 		fmt.Fprintln(stderr, backendErrorLine(res.LastError))

@@ -35,7 +35,7 @@ const summarizeSystem = `You are a summarizer. You are given a chunk of text (a 
 // Summarize reduces the file at path to a digest toward goal, returning the
 // digest and whether folding was needed (compressed=false means the content fit
 // a single chunk — for compaction, "nothing to compress"). window is the
-// consumer's token budget; <=0 falls back to the study window.
+// consumer's token budget; <=0 falls back to the summarizer's window.
 func (cs *CortexSession) Summarize(ctx context.Context, path, goal string, window int) (digest string, compressed bool, err error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -47,19 +47,19 @@ func (cs *CortexSession) Summarize(ctx context.Context, path, goal string, windo
 // SummarizeText reduces content (already in memory) to a digest toward goal,
 // returning the digest and whether folding was needed (compressed=false means
 // the content fit a single chunk — for compaction, "nothing to compress").
-// window is the consumer's token budget; <=0 falls back to the study window.
+// window is the consumer's token budget; <=0 falls back to the summarizer's window.
 func (cs *CortexSession) SummarizeText(ctx context.Context, content, goal string, window int) (digest string, compressed bool, err error) {
 	if strings.TrimSpace(content) == "" {
 		return "", false, nil
 	}
 	if window <= 0 {
-		window = cs.studyWindow()
+		window = cs.summarizerWindow()
 	}
 	chunkChars := int(float64(window) * summaryFillFraction * cache.CharsPerToken)
 	if chunkChars < 1024 {
 		chunkChars = 1024
 	}
-	provider := cs.newStudyProvider(summaryMaxTokens)
+	provider := cs.summarizerProvider(summaryMaxTokens)
 
 	chunks := splitChunks(content, chunkChars)
 	// Single chunk → one summarization call. compressed=false: it fit.
@@ -70,7 +70,7 @@ func (cs *CortexSession) SummarizeText(ctx context.Context, content, goal string
 
 	// Map: summarize each chunk in order.
 	if !cs.quiet {
-		fmt.Println(style.Paint(fmt.Sprintf("  run: summarize via %s (%d chunks)", cs.Study.Model, len(chunks)), style.Action))
+		fmt.Println(style.Paint(fmt.Sprintf("  run: summarize via %s (%d chunks)", cs.bindingFor(jobSummarizer).Model, len(chunks)), style.Action))
 	}
 	partials := make([]string, 0, len(chunks))
 	for i, ch := range chunks {

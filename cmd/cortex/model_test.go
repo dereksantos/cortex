@@ -9,26 +9,25 @@ import (
 
 // TestSuggestModelsRAMTiers is the table-driven test for the RAM→
 // suggestion heuristic: each tier boundary picks the expected tier name
-// and code/study models, and the arch + note fields are always populated.
+// and code model, and the arch + note fields are always populated.
 func TestSuggestModelsRAMTiers(t *testing.T) {
 	const gib = uint64(1024 * 1024 * 1024)
 	cases := []struct {
-		name      string
-		ramBytes  uint64
-		wantTier  string
-		wantCode  string
-		wantStudy string
+		name     string
+		ramBytes uint64
+		wantTier string
+		wantCode string
 	}{
-		{"zero RAM (undetectable) falls back to minimal", 0, "minimal", "qwen2.5-coder:3b", "qwen2.5-coder:1.5b"},
-		{"4 GiB is minimal", 4 * gib, "minimal", "qwen2.5-coder:3b", "qwen2.5-coder:1.5b"},
-		{"exactly 8 GiB is small", 8 * gib, "small", "qwen2.5-coder:7b", "qwen2.5-coder:1.5b"},
-		{"12 GiB is small", 12 * gib, "small", "qwen2.5-coder:7b", "qwen2.5-coder:1.5b"},
-		{"exactly 16 GiB is medium", 16 * gib, "medium", "qwen2.5-coder:14b", "qwen2.5-coder:7b"},
-		{"24 GiB is medium", 24 * gib, "medium", "qwen2.5-coder:14b", "qwen2.5-coder:7b"},
-		{"exactly 32 GiB is large", 32 * gib, "large", "qwen2.5-coder:32b", "qwen2.5-coder:7b"},
-		{"48 GiB is large", 48 * gib, "large", "qwen2.5-coder:32b", "qwen2.5-coder:7b"},
-		{"exactly 64 GiB is xlarge", 64 * gib, "xlarge", "qwen2.5-coder:32b", "qwen2.5-coder:14b"},
-		{"128 GiB is xlarge", 128 * gib, "xlarge", "qwen2.5-coder:32b", "qwen2.5-coder:14b"},
+		{"zero RAM (undetectable) falls back to minimal", 0, "minimal", "qwen2.5-coder:3b"},
+		{"4 GiB is minimal", 4 * gib, "minimal", "qwen2.5-coder:3b"},
+		{"exactly 8 GiB is small", 8 * gib, "small", "qwen2.5-coder:7b"},
+		{"12 GiB is small", 12 * gib, "small", "qwen2.5-coder:7b"},
+		{"exactly 16 GiB is medium", 16 * gib, "medium", "qwen2.5-coder:14b"},
+		{"24 GiB is medium", 24 * gib, "medium", "qwen2.5-coder:14b"},
+		{"exactly 32 GiB is large", 32 * gib, "large", "qwen2.5-coder:32b"},
+		{"48 GiB is large", 48 * gib, "large", "qwen2.5-coder:32b"},
+		{"exactly 64 GiB is xlarge", 64 * gib, "xlarge", "qwen2.5-coder:32b"},
+		{"128 GiB is xlarge", 128 * gib, "xlarge", "qwen2.5-coder:32b"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -39,11 +38,8 @@ func TestSuggestModelsRAMTiers(t *testing.T) {
 			if got.Code.Model != tc.wantCode {
 				t.Errorf("Code.Model = %q, want %q", got.Code.Model, tc.wantCode)
 			}
-			if got.Study.Model != tc.wantStudy {
-				t.Errorf("Study.Model = %q, want %q", got.Study.Model, tc.wantStudy)
-			}
-			if got.Code.Window <= 0 || got.Study.Window <= 0 {
-				t.Errorf("expected positive windows, got code=%d study=%d", got.Code.Window, got.Study.Window)
+			if got.Code.Window <= 0 {
+				t.Errorf("expected a positive window, got %d", got.Code.Window)
 			}
 			if got.Arch != "arm64" {
 				t.Errorf("Arch = %q, want arm64", got.Arch)
@@ -263,22 +259,22 @@ func TestParseCtxSize(t *testing.T) {
 func TestStudyWindowResolution(t *testing.T) {
 	defer func() { delete(learnedWindows, "m") }()
 	cs := &CortexSession{Study: ModelSpec{Model: "m", Window: 32768}}
-	if got := cs.studyWindow(); got != 32768 {
+	if got := cs.summarizerWindow(); got != 32768 {
 		t.Errorf("configured window = %d, want 32768", got)
 	}
 	learnedWindows["m"] = 16000 // learned beats configured
-	if got := cs.studyWindow(); got != 16000 {
+	if got := cs.summarizerWindow(); got != 16000 {
 		t.Errorf("learned window = %d, want 16000", got)
 	}
 	empty := &CortexSession{Study: ModelSpec{Model: "x"}}
-	if got := empty.studyWindow(); got != studyFallbackWindow {
+	if got := empty.summarizerWindow(); got != studyFallbackWindow {
 		t.Errorf("fallback window = %d, want %d", got, studyFallbackWindow)
 	}
 }
 
 // TestCodeWindowLearnedFromOverflow covers C2: the code role self-calibrates
 // on a context-overflow error the same way study already did via
-// studyWindow(). The first fixture is pkg/llm/context_overflow_test.go's
+// summarizerWindow(). The first fixture is pkg/llm/context_overflow_test.go's
 // "lemonade wrapped llama-server" case verbatim (the wire shape pkg/llm
 // parses into a typed ContextOverflowError; cmd/cortex's parseCtxSize
 // regex-matches the same text out of err.Error() for the REPL/discord
@@ -340,7 +336,7 @@ func TestCodeWindowLearnedFromOverflow(t *testing.T) {
 // model's window from an overflow must not perturb study's own resolution,
 // and vice versa — learnedWindows is a single map shared by both roles, but
 // keyed per-model, so the two precedence chains (windowSize() for code,
-// studyWindow() for study) only interact when the roles are bound to the
+// summarizerWindow() for study) only interact when the roles are bound to the
 // literal same model name.
 func TestStudyWindowUnaffectedByCodeOverflow(t *testing.T) {
 	defer func() {
@@ -352,12 +348,12 @@ func TestStudyWindowUnaffectedByCodeOverflow(t *testing.T) {
 		Window:  131072,
 		Study:   ModelSpec{Model: "study-model", Window: 32768},
 	}
-	if got := cs.studyWindow(); got != 32768 {
-		t.Fatalf("studyWindow() before = %d, want configured 32768", got)
+	if got := cs.summarizerWindow(); got != 32768 {
+		t.Fatalf("summarizerWindow() before = %d, want configured 32768", got)
 	}
 	cs.learnWindow(16384) // simulate a coder-path overflow learn
-	if got := cs.studyWindow(); got != 32768 {
-		t.Errorf("studyWindow() after code-model learn = %d, want unaffected 32768", got)
+	if got := cs.summarizerWindow(); got != 32768 {
+		t.Errorf("summarizerWindow() after code-model learn = %d, want unaffected 32768", got)
 	}
 	// And the reverse: learning study's own window doesn't perturb the code
 	// model's already-learned resolution.
@@ -372,11 +368,11 @@ func TestStudyWindowUnaffectedByCodeOverflow(t *testing.T) {
 func TestStudyWindowEnvOverride(t *testing.T) {
 	t.Setenv("CORTEX_LOOP_STUDY_WINDOW", "8192")
 	cs := &CortexSession{Study: ModelSpec{Model: "reasoner", Window: 32768}}
-	if got := cs.studyWindow(); got != 8192 {
-		t.Errorf("studyWindow() = %d, want 8192 (env override)", got)
+	if got := cs.summarizerWindow(); got != 8192 {
+		t.Errorf("summarizerWindow() = %d, want 8192 (env override)", got)
 	}
 	t.Setenv("CORTEX_LOOP_STUDY_WINDOW", "")
-	if got := cs.studyWindow(); got != 32768 {
-		t.Errorf("studyWindow() = %d, want 32768 (configured)", got)
+	if got := cs.summarizerWindow(); got != 32768 {
+		t.Errorf("summarizerWindow() = %d, want 32768 (configured)", got)
 	}
 }

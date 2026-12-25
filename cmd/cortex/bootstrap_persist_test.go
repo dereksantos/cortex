@@ -48,12 +48,9 @@ func TestPersistBackendRoundTrip(t *testing.T) {
 	}
 }
 
-// TestPersistBackendSeedsStudyFromCuratedPick pins E1+E2's "same model by
-// default" seam: persisting a freshly resolved OpenRouter backend (bootstrap
-// only ever resolves the code role) also seeds models.study with the same
-// model + window, so a bootstrap-only config doesn't leave the Study
-// subagent pointed at an empty model id.
-func TestPersistBackendSeedsStudyFromCuratedPick(t *testing.T) {
+// TestPersistBackendWritesOnlyTheCodeModel: every other job follows the code
+// model, so first run writes no second binding that could go stale.
+func TestPersistBackendWritesOnlyTheCodeModel(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
 
@@ -74,8 +71,8 @@ func TestPersistBackendSeedsStudyFromCuratedPick(t *testing.T) {
 	if models[roleCode].Model != pick.ID || models[roleCode].Window != pick.Window {
 		t.Errorf("models.code = %+v, want model=%q window=%d", models[roleCode], pick.ID, pick.Window)
 	}
-	if models[roleStudy].Model != pick.ID || models[roleStudy].Window != pick.Window {
-		t.Errorf("models.study = %+v, want model=%q window=%d (same model by default)", models[roleStudy], pick.ID, pick.Window)
+	if _, ok := models[roleStudy]; ok {
+		t.Errorf("models.study was written: %+v", models[roleStudy])
 	}
 }
 
@@ -110,8 +107,7 @@ func TestPersistBackendNeverClobbersExistingStudyPin(t *testing.T) {
 }
 
 // TestPersistBackendNoModelLeavesModelsUnset pins that a resolved backend
-// with no Model writes no "models" block at all — study is seeded only from
-// a resolved code model, never invented.
+// with no Model writes no "models" block at all.
 func TestPersistBackendNoModelLeavesModelsUnset(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")

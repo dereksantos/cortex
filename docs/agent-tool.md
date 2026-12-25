@@ -87,3 +87,7 @@ DECISION: `agent` defaults to the model the coder is currently running as
 (inherited from the live request, follows `/model`); an optional per-call
 `model` argument pins just the model name on that binding. Study is
 unchanged on the study role.
+
+*Update 2026-12-25:* the study role is retired (issue #323). Study and every
+other job now default to the coder's live model as well; see "Which model a job
+runs on" in [`configuration.md`](configuration.md).

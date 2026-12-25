@@ -359,6 +359,20 @@ type CortexSession struct {
 	receiptUnformatted []string
 	receipt            turnReceipt
 
+	// Claim-check state (issue #221, claim_check.go), dropped with the
+	// receipt's except receiptRanEarlier. Positions count the runs in
+	// receiptModelBash at the time: receiptEditAt is that count at the last
+	// edit (receiptEdited says there was one), receiptOpaqueAt the count
+	// plus one at the last command whose result the receipt cannot read (0:
+	// none). receiptRanEarlier latches for the session once a turn or a
+	// plan-mode check ran something that may have tested the project.
+	// claimCheck is the turn's outcome.
+	receiptEdited     bool
+	receiptEditAt     int
+	receiptOpaqueAt   int
+	receiptRanEarlier bool
+	claimCheck        claimCheckResult
+
 	// awaitingScanRootsReply is armed by MaybeGreet (M1.7) right after a
 	// first-run greeting fires; the REPL read loop's next call to
 	// MaybeCaptureScanRoots (scanroots.go) treats that reply as the
@@ -534,7 +548,7 @@ func (cs *CortexSession) applyVisionCatalog(catalog []llm.OpenRouterModel) {
 }
 
 // windowSize resolves the code model's context window: learned (from an
-// observed overflow, C2) beats configured, mirroring studyWindow()'s
+// observed overflow, C2) beats configured, mirroring summarizerWindow()'s
 // precedence. Consulting learnedWindows live only changes budget math
 // (contextRatio, compact digest sizing, outline-fold thresholds, recall's
 // gate) — it does not itself touch cs.ws's baked-in high/low watermarks,
@@ -609,7 +623,14 @@ func NewCortexSession() *CortexSession {
 		}
 	}
 	code := cfg.resolveBinding(roleCode, fleet)
-	study := cfg.resolveBinding(roleStudy, fleet)
+	// The study role is retired; only a models.study block that names a model
+	// still binds anything (model_jobs.go). Empty means "follow the coder".
+	var study ModelSpec
+	if cfg != nil && cfg.Models[roleStudy].Model != "" {
+		study = cfg.resolveBinding(roleStudy, fleet)
+	}
+	code, study = useResidentModels(context.Background(), os.Stderr, cfg, fleet, code, study,
+		modelSubstitutionJournalDir(workspace.ContextDir()))
 	if w := ollamaContextWarning(context.Background(), httpClient, cfg.backendType(), code); w != "" {
 		printStartupWarning(os.Stderr, w)
 	}
@@ -630,9 +651,7 @@ func NewCortexSession() *CortexSession {
 	// the catalog stated for these bindings.
 	applyHeuristicVision(cfg, &code, &study)
 
-	if g := sharedSwapGroup(fleet, code, study); g != "" {
-		printStartupWarning(os.Stderr, fmt.Sprintf("warning: code (%s) and study (%s) share swap_group %q — they evict each other every turn; route one to different silicon", code.Model, study.Model, g))
-	}
+	warnSharedSwapGroup(os.Stderr, cfg, fleet, code, study)
 
 	// The attribution line names the resolved code model in its trailer, so
 	// it is configured only now — after resolution, before args.Request()

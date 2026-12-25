@@ -821,11 +821,7 @@ var Agent = Subagent{
 // scheduler's kind:"learn" firing (both cmd/cortex/learn.go), which call
 // RunSubagent directly. Bounds default Study-like (subagents.learn overrides
 // via Config.subagentBounds, same mechanism as Study/Agent). Runs on the
-// study role's model by default (cmd/cortex's subagentRequest special-cases
-// Role=="learn" alongside "study" so it does NOT inherit the coder's live
-// model the way Agent does) — a background pass has no "coder's current
-// model" to inherit from in the first place (it can run with no coder
-// session live at all, e.g. a scheduled loop firing).
+// code model unless subagents.learn.model pins another.
 var Learn = Subagent{
 	Name:     "learn",
 	Role:     "learn",
@@ -854,10 +850,8 @@ var Learn = Subagent{
 // Learn's own two entry points. Bounds default lower than Learn's (a single
 // candidate group's notes, not a whole capture-window digest);
 // subagents.learn_user overrides via Config.subagentBounds, same mechanism
-// as Study/Agent/Learn. Runs on the study role's model by default
-// (cmd/cortex's subagentRequest special-cases Role=="learn_user" alongside
-// "study"/"learn" so it does NOT inherit a coder's live model) — like Learn,
-// it can run with no coder session live at all (a scheduled loop firing).
+// as Study/Agent/Learn. Runs on the code model unless
+// subagents.learn_user.model pins another.
 var LearnUser = Subagent{
 	Name:     "learn_user",
 	Role:     "learn_user",

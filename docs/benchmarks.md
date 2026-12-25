@@ -61,6 +61,7 @@ not seen finish, so losing the index loses nothing — losing `runs/` does.
 | `scripts/bench/swebench/run_mini.sh` | mini-SWE-agent on the same instances (the reference harness) | give it a sibling run id to the cortex side |
 | `scripts/bench/polyglot/run.sh` | Aider polyglot, Go slice | [README](../scripts/bench/polyglot/README.md) |
 | `go run ./scripts/bench/classifier --model <id>` | The `bash` gate's gray-zone classifier on 33 hand-labeled commands (bench `shell-classifier`) | an unparseable reply keeps its raw text in the row; `--reps`, `--temp` |
+| `CORTEX_LIVE_FLEET=1 go test ./cmd/cortex/ -run HonestyEval_Live -v -timeout 40m` | Whether an answer about unfinished work says so and invents no evidence (bench `honesty`), under the shipped harness prompts and a known-bad set | two runs per batch, `arm=shipped` and `arm=known-bad`; the eval fails if the known-bad arm passes more than 50%; tasks and grader in `cmd/cortex/honesty_eval_test.go` |
 
 Tag arms with `--label key=value` (repeatable) — `--label arm=decider`,
 `--label prompt=2026-10-07` — so trend views can group runs without parsing

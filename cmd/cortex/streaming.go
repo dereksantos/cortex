@@ -657,6 +657,15 @@ func printTurnReceipt(receipt string) {
 	}
 }
 
+// printContradiction prints the label of an answer the receipt contradicts
+// (issue #221) under the receipt, as a warning: the answer above it claims
+// something the turn's own test or build run does not support.
+func printContradiction(label string) {
+	if label != "" {
+		fmt.Println(style.Paint(label, style.Warn))
+	}
+}
+
 // printBackendError prints a turn's recovered provider-error notice (issue
 // #117) to the REPL at the turn boundary — after the anchor is stopped and
 // stdout restored — so a mid-turn 500 the loop recovered from is reported where

@@ -151,12 +151,19 @@ function renderTurnInput(container, project, session) {
           progress: (payload) => {
             status.textContent = payload.line;
           },
-          result: () => {
+          result: (payload) => {
             input.value = "";
             // Drop the pending attachment too, so a screenshot sent once does
             // not ride onto the next turn because the field still held it.
             attach.clear();
-            loadSession();
+            // loadSession rebuilds the composer, so the label of a reply its
+            // own test run contradicts (#221) goes in once it is done.
+            Promise.resolve(loadSession()).then(() => {
+              const fresh = document.getElementById("turn-status");
+              if (fresh && payload.receipt_contradiction) {
+                fresh.textContent = payload.receipt_contradiction;
+              }
+            });
           },
           error: (payload) => {
             status.textContent = "Failed: " + payload.error;
@@ -176,7 +183,7 @@ function renderTurnInput(container, project, session) {
 
 // loadSession no-ops when the #session container is absent or the
 // ?project=/&session= query params aren't both present. Rendering
-// (renderSession) lives in session.js.
+// (renderSession) lives in session.js. Returns the pending load, if any.
 function loadSession() {
   const container = document.getElementById("session");
   const project = queryParam("project");
@@ -185,7 +192,7 @@ function loadSession() {
     return;
   }
   container.textContent = "Loading session…";
-  apiFetch("/api/projects/" + encodeURIComponent(project) + "/sessions/" + encodeURIComponent(session))
+  return apiFetch("/api/projects/" + encodeURIComponent(project) + "/sessions/" + encodeURIComponent(session))
     .then((resp) => {
       if (!resp.ok) {
         throw new Error("GET session: " + resp.status);
