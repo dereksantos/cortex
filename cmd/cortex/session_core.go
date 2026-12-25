@@ -615,6 +615,8 @@ func NewCortexSession() *CortexSession {
 	if cfg != nil && cfg.Models[roleStudy].Model != "" {
 		study = cfg.resolveBinding(roleStudy, fleet)
 	}
+	code, study = useResidentModels(context.Background(), os.Stderr, cfg, fleet, code, study,
+		modelSubstitutionJournalDir(workspace.ContextDir()))
 	if w := ollamaContextWarning(context.Background(), httpClient, cfg.backendType(), code); w != "" {
 		printStartupWarning(os.Stderr, w)
 	}

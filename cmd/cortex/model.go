@@ -1,5 +1,5 @@
 // model.go — `cortex model [--json]` (docs/completion-roadmap.md Track C1):
-// catalog the current code/study role bindings + what the configured
+// catalog the configured models + what the configured
 // backend actually serves, and suggest a config `models` block sized to
 // this machine's detected RAM. The role surface here is deliberately the
 // two live roles (code, study) — see Track E's role collapse; this

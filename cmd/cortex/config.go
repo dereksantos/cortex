@@ -599,12 +599,9 @@ type Config struct {
 	Tools       ToolConfig           `json:"tools"`
 	Temperature *float64             `json:"temperature"`
 
-	// Subagents overrides the Study/Agent subagent profiles' bounds
-	// (internal/tools.Study / .Agent). A top-level section rather than
-	// models.study.subagent (the shape the original audit sketched) — see
-	// the docs/configuration.md naming-honesty note: the Agent profile runs
-	// on the CODER's live model, not the study role's, so nesting it under
-	// "models.study" would misrepresent which binding it actually uses.
+	// Subagents configures the subagent profiles and helper model calls:
+	// overrides on the built-ins, declared profiles, and per-job model pins
+	// (subagent_profiles.go, model_jobs.go; docs/configuration.md).
 	Subagents SubagentsConfig `json:"subagents"`
 
 	// Limits, Network, Serve, Repl, and Discord are the remaining slices of
@@ -964,14 +961,12 @@ type SubagentsConfig struct {
 	Agent            SubagentProfileConfig `json:"agent"`
 	// Learn overrides the background learning-loop subagent's bounds
 	// (internal/tools.Learn.Bounds) — docs/learning-loop.md. A separate
-	// section from .Study even though Learn runs on the study role's model
-	// binding: the two profiles' bounds are independently tunable (Learn's
+	// section from .Study: the two profiles' bounds are independently tunable (Learn's
 	// budget is about background cost, Study's about foreground latency).
 	Learn SubagentProfileConfig `json:"learn"`
 	// LearnUser overrides the cross-project promotion subagent's bounds
 	// (internal/tools.LearnUser.Bounds) — docs/cross-source-learning.md
-	// piece 1's promotion half. A separate section from .Learn even though
-	// both run on the study role's binding: LearnUser's per-call seed is one
+	// piece 1's promotion half. A separate section from .Learn: LearnUser's per-call seed is one
 	// candidate group (small), not a whole capture window, so its bounds are
 	// independently tunable from the project-scope pass.
 	LearnUser SubagentProfileConfig `json:"learn_user"`

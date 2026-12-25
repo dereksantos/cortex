@@ -261,7 +261,7 @@ Cortex continues the latest session and does not open the list.
 
 Cortex selects a model by name and by size. It prefers coding models that
 can call tools, and the largest model that fits the memory of the
-computer. It uses the same model for the `code` role and the `study` role.
+computer. Every task uses this one model.
 
 - If the server has no model that Cortex can use, Cortex prints the
   command to get one, for example `ollama pull qwen2.5-coder:14b`. Cortex
@@ -618,8 +618,9 @@ For the methods and results, read
   changes to a curated free model;
 - tools to code, find code, run commands, search the web, and manage
   context;
-- different models for the `code` and `study` roles, on OpenAI-compatible
-  backends.
+- one model for all work by default, with an optional different model for
+  each subagent, on OpenAI-compatible backends;
+- subagents that you define in the configuration file.
 
 **In progress**
 

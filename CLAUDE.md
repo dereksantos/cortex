@@ -127,7 +127,7 @@ Three capabilities distinguish it:
 | `cortex project commands [--json] [--project <name>]` | Show the project's resolved format/lint/test/build commands (discovery + declarations; `--json` for the machine-readable shape) |
 | `cortex discord` | Discord adapter (token from `DISCORD_BOT_TOKEN`) |
 | `cortex study-eval` | Study acceptance test (ø gate: goal-hit + clean-finalize + bounded; `CORTEX_STUDY_REPS` reps) |
-| `cortex model [--json]` | Catalog code/study role bindings + what the backend serves; suggest a `models` config block from detected RAM |
+| `cortex model [--json]` | Show the configured models + what the backend serves; suggest a `models` config block from detected RAM |
 
 REPL slash commands: `/help`, `/context`, `/compact`, `/clear`, `/undo [N]`
 (issue #111 — per-turn checkpoints: a snapshot is taken at the START of every
@@ -525,20 +525,24 @@ request), then (terminal only) the guided OpenRouter key prompt. See
 {
   "backend": { "type": "openrouter", "endpoint": "...", "key_env": "OPENROUTER_API_KEY" },
   "models": {
-    "code":  { "model": "...", "window": 131072 },
-    "study": { "model": "..." }
+    "code": { "model": "...", "window": 131072 }
   }
 }
 ```
 
-Roles: `code` (the agent) and `study` (the `Study` subagent + the summarizer +
-the shell-risk classifier — all three build their sub-LLM call off the study
-binding and pin reasoning effort off at the call site, docs/thinking-models.md).
+`code` is the one model role to configure. Every other job — the subagents, the
+summarizer, the shell-risk classifier — runs on the coder's live model and
+follows `/model`, unless `subagents.<name>.model` pins it
+(`cmd/cortex/model_jobs.go`; the summarizer and classifier pin reasoning effort
+off, docs/thinking-models.md). The old shared `models.study` block still binds
+its five jobs, with a deprecation warning. On a fleet router, startup replaces a
+code model that isn't loaded with one that is, for the session only
+(`cmd/cortex/resident.go`; off with `network.self_heal: false`).
 `embed` stays parsed-but-reserved for a future semantic `memory_search`
 (`CortexSession.resolveEmbedder` maps it to a remote OpenAI-compatible
 embedder, but nothing calls that yet — `memory_search` is text-based, and
 the in-process Hugot/ONNX embedder was deleted 2026-08-07). The configurable role
-surface is exactly `code`/`study`/`embed` (`cmd/cortex/config.go`'s
+surface is `code`, `embed`, and the deprecated `study` (`cmd/cortex/config.go`'s
 `rolePolicies`) — a 2026-07-18 audit (`docs/completion-roadmap.md` E1) found
 `hard-code`/`reason`/`fast`/`rerank`/`tools` genuinely dead and removed them;
 an old config naming one of those still loads, sits inert, and prints one

@@ -41,6 +41,40 @@ func (c *Config) jobModel(job string) string {
 	return c.subagentConfig(job).Model
 }
 
+// pinnedJobs lists the jobs with a model of their own.
+func (c *Config) pinnedJobs() []string {
+	var out []string
+	for _, job := range append([]string{roleStudy, "agent", roleLearn, roleLearnUser, jobSummarizer, jobShellRisk}, c.declaredProfileNames()...) {
+		if c.jobModel(job) != "" {
+			out = append(out, job)
+		}
+	}
+	return out
+}
+
+// clearJobModel removes a job's pin from this in-memory config.
+func (c *Config) clearJobModel(job string) {
+	switch job {
+	case roleStudy:
+		c.Subagents.Study.Model = ""
+	case "agent":
+		c.Subagents.Agent.Model = ""
+	case roleLearn:
+		c.Subagents.Learn.Model = ""
+	case roleLearnUser:
+		c.Subagents.LearnUser.Model = ""
+	case jobSummarizer:
+		c.Subagents.Summarizer.Model = ""
+	case jobShellRisk:
+		c.Subagents.ShellRisk.Model = ""
+	default:
+		if p, ok := c.Subagents.Profiles[job]; ok {
+			p.Model = ""
+			c.Subagents.Profiles[job] = p
+		}
+	}
+}
+
 // usesLegacyStudy reports whether job is still bound by models.study.
 func (cs *CortexSession) usesLegacyStudy(job string) bool {
 	if cs.Study.Model == "" || cs.Config.jobModel(job) != "" {
