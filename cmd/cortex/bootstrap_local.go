@@ -215,6 +215,8 @@ type localDetection struct {
 	// Checked is how many candidates were probed; Took how long listing took.
 	Checked int
 	Took    time.Duration
+	// Note is one extra remark for the picker's title.
+	Note string
 }
 
 // detectLocal probes specs concurrently, then walks the servers that
@@ -835,10 +837,43 @@ type localServerStage struct {
 	// Hosted is the OpenRouter backend a key in env/keychain would seat,
 	// shown as the picker's first row; nil when there is no key.
 	Hosted *ResolvedBackend
+	// OtherSpecs lists candidates on the user's other machines, called only
+	// once they ask to look there; nil when that isn't offered.
+	OtherSpecs func() []localServerSpec
+}
+
+// lookElsewhere asks, off the picker, whether to try the user's other machines
+// when this one has nothing to use. Enter means no.
+func (s *localServerStage) lookElsewhere() {
+	if !s.Interactive || s.OtherSpecs == nil {
+		return
+	}
+	fmt.Fprint(s.Out, "Look for model servers on your other hosts? This connects to the machines in your hosts file, ssh config and Tailscale. [y/N] ")
+	answer := strings.ToLower(strings.TrimSpace(readLineUnbuffered(s.In)))
+	if answer != "y" && answer != "yes" {
+		return
+	}
+	specs := s.OtherSpecs()
+	s.Detection = detectLocal(context.Background(), s.Client, specs, s.Tier, s.Out)
+	if len(s.Detection.Servers) == 0 {
+		fmt.Fprintf(s.Out, "cortex: no model servers found on %s.\n", hostCount(specs))
+	}
+}
+
+// hostCount is "1 other host" or "N other hosts" for a candidate list.
+func hostCount(specs []localServerSpec) string {
+	hosts := map[string]bool{}
+	for _, sp := range specs {
+		hosts[hostOf(sp.Root)] = true
+	}
+	if len(hosts) == 1 {
+		return "1 other host"
+	}
+	return fmt.Sprintf("%d other hosts", len(hosts))
 }
 
 func (s localServerStage) Probe() (ResolvedBackend, bool) {
-	if s.Interactive && s.Picker != nil && len(s.Detection.Servers) > 0 {
+	if s.Interactive && s.Picker != nil && (len(s.Detection.Servers) > 0 || s.OtherSpecs != nil) {
 		o, useHosted, ok := s.pickInteractively()
 		switch {
 		case useHosted:
@@ -852,11 +887,19 @@ func (s localServerStage) Probe() (ResolvedBackend, bool) {
 		}
 		return ResolvedBackend{}, false
 	}
-	o := s.Detection.Offer
-	if o == nil {
+	hints := func() {
 		for _, h := range s.Detection.Hints {
 			fmt.Fprintln(s.Out, "cortex: "+h)
 		}
+		s.Detection.Hints = nil
+	}
+	if s.Detection.Offer == nil {
+		hints()
+		s.lookElsewhere()
+	}
+	o := s.Detection.Offer
+	if o == nil {
+		hints()
 		return ResolvedBackend{}, false
 	}
 	if o.Spec.Remote {

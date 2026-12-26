@@ -1,16 +1,20 @@
 // bootstrap_discover.go — where the first-run local-server stage looks
 // (bootstrap_local.go), and how it tells what answered.
 //
-// Candidates are every (host, port) pair from two fixed lists, probed
-// concurrently under the stage's one listing deadline. Nothing is scanned:
-// the hosts are names this machine already knows, in a fixed order —
+// First run looks on this machine only: localhost, and host.docker.internal
+// inside a container. Other machines are contacted only when the user asks for
+// it (the picker's "look on my other hosts" row, or a yes to the plain
+// question), because opening connections to every host someone has an ssh entry
+// for can look like a port scan on a network they don't own. Until then their
+// names aren't read either. When asked, the hosts are names this machine
+// already knows, in a fixed order —
 //
-//  1. localhost (and host.docker.internal inside a container);
-//  2. non-loopback names in /etc/hosts;
-//  3. Host entries in ~/.ssh/config (no wildcards; git hosts skipped);
-//  4. online Tailscale peers (`tailscale status --json`), sorted by name.
+//  1. non-loopback names in /etc/hosts;
+//  2. Host entries in ~/.ssh/config (no wildcards; git hosts skipped);
+//  3. online Tailscale peers (`tailscale status --json`), sorted by name.
 //
-// — and the ports are the defaults common inference servers ship with
+// Every host is crossed with one fixed port list and probed concurrently under
+// the stage's one listing deadline. The ports are the defaults common inference servers ship with
 // (discoveryPorts). A candidate is identified by what it answers, not by its
 // port: Ollama's /api/tags, LM Studio's /api/v0/models, llama.cpp's /props,
 // then a plain OpenAI /v1/models (vLLM is told apart by owned_by). A 401/403
@@ -123,17 +127,29 @@ func productionDiscoveryEnv() discoveryEnv {
 	return env
 }
 
-// discoveredServerSpecs is the production candidate list (bootstrap_wire.go).
-func discoveredServerSpecs() []localServerSpec {
-	return discoverySpecs(discoveryHosts(context.Background(), productionDiscoveryEnv()))
+// thisMachineSpecs is the production candidate list for every first run
+// (bootstrap_wire.go).
+func thisMachineSpecs() []localServerSpec {
+	return discoverySpecs(thisMachineHosts(productionDiscoveryEnv()))
 }
 
-// discoveryHosts lists the hosts to probe, deduplicated, in source order.
-func discoveryHosts(ctx context.Context, env discoveryEnv) []discoveryHost {
+// otherHostSpecs is the candidate list for the user's other machines. Calling
+// it reads their names (and asks Tailscale); it is only called on request.
+func otherHostSpecs() []localServerSpec {
+	return discoverySpecs(otherHosts(context.Background(), productionDiscoveryEnv()))
+}
+
+// thisMachineHosts lists the names this machine answers to.
+func thisMachineHosts(env discoveryEnv) []discoveryHost {
 	hosts := []discoveryHost{{Addr: "localhost", Origin: "this machine"}}
 	if env.DockerEnv != "" && pathExists(env.DockerEnv) {
 		hosts = append(hosts, discoveryHost{Addr: "host.docker.internal", Origin: "the Docker host"})
 	}
+	return hosts
+}
+
+// otherHosts lists the user's other machines, deduplicated, in source order.
+func otherHosts(ctx context.Context, env discoveryEnv) []discoveryHost {
 	var remote []discoveryHost
 	remote = append(remote, etcHostsNames(env.EtcHosts)...)
 	remote = append(remote, sshConfigHosts(env.SSHConfig)...)
@@ -143,7 +159,7 @@ func discoveryHosts(ctx context.Context, env discoveryEnv) []discoveryHost {
 		}
 	}
 	seen := map[string]bool{}
-	for _, h := range hosts {
+	for _, h := range thisMachineHosts(env) {
 		seen[strings.ToLower(h.Addr)] = true
 	}
 	var uniq []discoveryHost
@@ -160,7 +176,7 @@ func discoveryHosts(ctx context.Context, env discoveryEnv) []discoveryHost {
 	if len(uniq) > maxDiscoveryHosts {
 		uniq = uniq[:maxDiscoveryHosts]
 	}
-	return append(hosts, uniq...)
+	return uniq
 }
 
 // dedupeByAddress resolves every host concurrently (one resolveTimeout for

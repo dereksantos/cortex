@@ -280,23 +280,29 @@ shown under "Local model servers" below.
 
 #### Finding a model server
 
-Nothing is scanned. The candidates are fixed lists, so the same machine and
-the same running servers always give the same pick.
+First run looks on this machine only: `localhost`, and `host.docker.internal`
+inside a container.
 
-**Hosts**, in precedence order:
+**Your other machines** are contacted only if you ask, and their names aren't
+read before that. In the picker, choose **look on my other hosts** (the last
+row). In a plain terminal, when nothing usable runs here, answer yes to
+`Look for model servers on your other hosts?` (Enter means no). Headless runs
+never look elsewhere. If you have an OpenRouter key and no local server, setup
+uses the key without opening the picker.
 
-1. `localhost` (and `host.docker.internal` when running inside a container).
-2. Non-loopback names in `/etc/hosts`.
-3. `Host` entries in `~/.ssh/config`, addressed by their `HostName` when set.
+When you ask, these hosts are tried, in order:
+
+1. Non-loopback names in `/etc/hosts`.
+2. `Host` entries in `~/.ssh/config`, addressed by their `HostName` when set.
    Wildcard patterns, `Match` blocks and code hosts (GitHub, GitLab, …) are
    skipped; `Include` is not followed.
-4. Online Tailscale peers from `tailscale status --json`, by tailnet address.
+3. Online Tailscale peers from `tailscale status --json`, by tailnet address.
 
-Remote hosts are resolved first: one that resolves to nothing is dropped,
+Other hosts are resolved first: one that resolves to nothing is dropped,
 and names that share an address (`chatterbox` in `/etc/hosts` and its IP in
-`~/.ssh/config`) are probed once. At most 24 remote hosts are kept.
+`~/.ssh/config`) are probed once. At most 24 are kept.
 
-**Ports**, on every host: 11434 (Ollama), 1234 (LM Studio), 8080 (llama.cpp,
+**Ports**, on each host tried: 11434 (Ollama), 1234 (LM Studio), 8080 (llama.cpp,
 LocalAI, MLX), 4000 (LiteLLM), 8000 (vLLM), 30000 (SGLang), 5000 (TabbyAPI),
 5001 (KoboldCpp), 1337 (Jan), 52415 (exo). All candidates are listed
 concurrently under one 2s deadline.
@@ -316,7 +322,8 @@ next candidate is tried.
 **The picker.** On an interactive terminal (and unless `NO_COLOR` or
 `CORTEX_LOOP_RENDER=0` is set) every server found opens in one full-screen
 picker (`cmd/cortex/bootstrap_picker.go`, the same inspector as `/model` and
-`/sessions`), one row per model, grouped by host:
+`/sessions`), one row per model, grouped by host. This is the list after
+looking on other hosts:
 
 ```
 model servers · 30 checked in 0.3s · enter uses a model or adds a key · esc skips · remote servers get your prompts and code
@@ -345,8 +352,8 @@ picker, the one-question flow below applies.
 - Interactive: `Found … at http://100.123.88.86:8000, from tailscale. That is
   another machine: your prompts and code will be sent to it. Use it? [y/N]`.
   Enter means no.
-- Headless (`cortex turn`, piped input): never seated. One line names the
-  server and the `CORTEX_BACKEND=…` that would use it.
+- Headless (`cortex turn`, piped input): never contacted. Set
+  `CORTEX_BACKEND=…` to use one.
 
 A remote server's models are not held to this machine's RAM tier (its own
 hardware decides what it can run). A pick is saved with `Source`

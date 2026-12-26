@@ -56,8 +56,8 @@ func writeFile(t *testing.T, dir, name, body string) string {
 	return p
 }
 
-// TestDiscoveryHosts: this machine first, then /etc/hosts, ssh config, and
-// online Tailscale peers (sorted), deduplicated, loopback and git hosts and
+// TestDiscoveryHosts: /etc/hosts, ssh config, and online Tailscale peers
+// (sorted), kept apart from this machine's own names, deduplicated, loopback and git hosts and
 // wildcards dropped — and the same inputs always give the same list.
 func TestDiscoveryHosts(t *testing.T) {
 	dir := t.TempDir()
@@ -95,7 +95,6 @@ Host=tunnel
 		},
 	}
 	want := []discoveryHost{
-		{Addr: "localhost", Origin: "this machine"},
 		{Addr: "gpubox", Origin: "/etc/hosts", Remote: true},
 		{Addr: "shared", Origin: "/etc/hosts", Remote: true},
 		{Addr: "192.168.1.50", Label: "chatterbox", Origin: "ssh config", Remote: true},
@@ -104,8 +103,11 @@ Host=tunnel
 		{Addr: "100.70.1.2", Label: "gibson", Origin: "tailscale", Remote: true},
 		{Addr: "zeta.tail1.ts.net", Label: "zeta", Origin: "tailscale", Remote: true},
 	}
+	if got := thisMachineHosts(env); fmt.Sprint(got) != fmt.Sprint([]discoveryHost{{Addr: "localhost", Origin: "this machine"}}) {
+		t.Errorf("this machine = %v, want only localhost", got)
+	}
 	for run := 0; run < 3; run++ {
-		got := discoveryHosts(t.Context(), env)
+		got := otherHosts(t.Context(), env)
 		if fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Fatalf("run %d:\n got %v\nwant %v", run, got, want)
 		}
@@ -124,27 +126,27 @@ Host=tunnel
 			}
 			return []string{"100.64.9." + fmt.Sprint(len(host))}, nil
 		}
-		got := discoveryHosts(t.Context(), env)
+		got := otherHosts(t.Context(), env)
 		var addrs []string
 		for _, h := range got {
 			addrs = append(addrs, h.Addr+"/"+h.label())
 		}
-		want := "localhost/localhost gpubox/chatterbox 100.64.0.7/noname 100.70.1.2/gibson zeta.tail1.ts.net/zeta"
+		want := "gpubox/chatterbox 100.64.0.7/noname 100.70.1.2/gibson zeta.tail1.ts.net/zeta"
 		if strings.Join(addrs, " ") != want {
 			t.Errorf("got  %s\nwant %s", strings.Join(addrs, " "), want)
 		}
 	})
 	t.Run("docker host is local", func(t *testing.T) {
 		env := discoveryEnv{DockerEnv: writeFile(t, t.TempDir(), ".dockerenv", "")}
-		got := discoveryHosts(t.Context(), env)
+		got := thisMachineHosts(env)
 		if len(got) != 2 || got[1].Addr != "host.docker.internal" || got[1].Remote {
 			t.Errorf("got %v, want localhost then a local host.docker.internal", got)
 		}
 	})
 	t.Run("tailscale failure is no peers", func(t *testing.T) {
 		env := discoveryEnv{Tailscale: func(context.Context) ([]byte, error) { return nil, errors.New("not running") }}
-		if got := discoveryHosts(t.Context(), env); len(got) != 1 {
-			t.Errorf("got %v, want localhost only", got)
+		if got := otherHosts(t.Context(), env); len(got) != 0 {
+			t.Errorf("got %v, want no hosts", got)
 		}
 	})
 	t.Run("remote hosts are capped", func(t *testing.T) {
@@ -153,8 +155,8 @@ Host=tunnel
 			fmt.Fprintf(&b, "10.1.0.%d host%02d\n", i+1, i)
 		}
 		env := discoveryEnv{EtcHosts: writeFile(t, t.TempDir(), "hosts", b.String())}
-		if got := discoveryHosts(t.Context(), env); len(got) != 1+maxDiscoveryHosts {
-			t.Errorf("got %d hosts, want %d", len(got), 1+maxDiscoveryHosts)
+		if got := otherHosts(t.Context(), env); len(got) != maxDiscoveryHosts {
+			t.Errorf("got %d hosts, want %d", len(got), maxDiscoveryHosts)
 		}
 	})
 }

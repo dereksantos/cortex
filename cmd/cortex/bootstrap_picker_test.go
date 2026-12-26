@@ -53,7 +53,7 @@ func pickerDetection() localDetection {
 // takes it), each host is named once per group, columns align, embeddings
 // are hidden, and status says tested / remote / needs a key.
 func TestServerPickerLayout(t *testing.T) {
-	p := newServerPicker(pickerDetection(), mediumTier(), nil)
+	p := newServerPicker(pickerDetection(), mediumTier(), nil, false)
 	p.SetCursor(0)
 	want := []string{
 		"❯ this machine             Ollama :11434  qwen2.5-coder:14b       14.8B  recommended · ok 0.4s",
@@ -244,7 +244,7 @@ func TestPickerHostedRow(t *testing.T) {
 	offer := localOffer{Spec: det.Servers[0].Spec, BaseModel: "good-coder", Model: "good-coder"}
 	det.Offer = &offer
 
-	lines := plainLines(newServerPicker(det, mediumTier(), hosted))
+	lines := plainLines(newServerPicker(det, mediumTier(), hosted, false))
 	if !strings.HasPrefix(lines[0], "❯ openrouter.ai") || !strings.Contains(lines[0], "vendor/free-coder:free") ||
 		!strings.Contains(lines[0], "128k") || !strings.Contains(lines[0], "recommended · hosted") {
 		t.Errorf("first row = %q", lines[0])

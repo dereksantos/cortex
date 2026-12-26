@@ -54,6 +54,7 @@ type serverRow struct {
 	model  localModel
 	keyRow bool
 	hosted bool // the OpenRouter row (a key is already set up)
+	look   bool // the "look on my other hosts" row
 
 	host, where, name, ctx, size, status string
 	statusRole                           style.Role
@@ -72,8 +73,9 @@ type serverPicker struct {
 // newServerPicker lays out det: the recommended option first (so Enter alone
 // takes it) — OpenRouter when hosted is set (a key is already set up, which
 // setup has always used first), else the best tested server — then every
-// other server in discovery order.
-func newServerPicker(det localDetection, tier ModelSuggestion, hosted *ResolvedBackend) *serverPicker {
+// other server in discovery order. canLook adds the last row, which looks on
+// the user's other machines.
+func newServerPicker(det localDetection, tier ModelSuggestion, hosted *ResolvedBackend, canLook bool) *serverPicker {
 	order := make([]int, 0, len(det.Servers))
 	rec := -1
 	if o := det.Offer; o != nil {
@@ -164,9 +166,19 @@ func newServerPicker(det localDetection, tier ModelSuggestion, hosted *ResolvedB
 			rows = append(rows, r)
 		}
 	}
+	if canLook {
+		rows = append(rows, serverRow{
+			server: -1, look: true, group: -2,
+			host: "other machines", where: "—", name: "look on my other hosts",
+			status: "contacts hosts file, ssh, Tailscale", statusRole: style.Dim,
+		})
+	}
 	esc := "esc skips"
 	if hosted != nil {
 		esc = "esc keeps OpenRouter (your key is set up)"
+	}
+	if det.Note != "" {
+		esc += " · " + det.Note
 	}
 	title := fmt.Sprintf("model servers · %d checked in %.1fs · enter uses a model or adds a key · %s · remote servers get your prompts and code",
 		det.Checked, det.Took.Seconds(), esc)
@@ -348,9 +360,9 @@ func (s localServerStage) pickInteractively() (o localOffer, useHosted, ok bool)
 	}
 	det.Servers = append([]localServer(nil), det.Servers...)
 	for {
-		v := newServerPicker(det, s.Tier, s.Hosted)
+		v := newServerPicker(det, s.Tier, s.Hosted, s.OtherSpecs != nil)
 		if err := s.Picker(v); err != nil || !v.Accepted() {
-			if s.Hosted == nil {
+			if s.Hosted == nil && len(det.Servers) > 0 {
 				fmt.Fprintln(s.Out, "Skipped the model servers found.")
 			}
 			return localOffer{}, false, false
@@ -361,6 +373,25 @@ func (s localServerStage) pickInteractively() (o localOffer, useHosted, ok bool)
 		}
 		if row.hosted {
 			return localOffer{}, true, false
+		}
+		if row.look {
+			// Asked once: the row goes away and what was found joins the list.
+			specs := s.OtherSpecs()
+			s.OtherSpecs = nil
+			fmt.Fprintf(s.Out, "cortex: looking on %s…\n", hostCount(specs))
+			start := time.Now()
+			found := listLocalServers(ctx, s.Client, specs)
+			det.Servers = append(det.Servers, found...)
+			det.Checked += len(specs)
+			det.Took += time.Since(start)
+			if len(found) == 0 {
+				det.Note = "nothing found on " + hostCount(specs)
+				if len(det.Servers) == 0 {
+					fmt.Fprintf(s.Out, "cortex: no model servers found on %s.\n", hostCount(specs))
+					return localOffer{}, false, false
+				}
+			}
+			continue
 		}
 		srv := &det.Servers[row.server]
 		client := keyedClient(s.Client, srv.Key)

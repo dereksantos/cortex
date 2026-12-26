@@ -36,6 +36,7 @@ func TestMain(m *testing.M) {
 	// model servers, keychain, or default endpoint from a test: tests that
 	// exercise it point these seams at httptest servers and fakes.
 	bootstrapLocalSpecs = func() []localServerSpec { return nil }
+	bootstrapOtherSpecs = func() []localServerSpec { return nil }
 	// The one-token test request is exercised by bootstrap_discover_test.go
 	// against fakes that serve chat; every other test's fake lists models only.
 	smokeOffer = func(context.Context, *http.Client, localOffer) error { return nil }

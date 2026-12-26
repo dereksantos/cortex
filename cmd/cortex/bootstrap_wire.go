@@ -98,7 +98,8 @@ func decideBootstrap(userConfigExists, projectConfigExists, hasBackendEnv, inter
 // point them at fakes: no test may probe the real localhost servers, read
 // the real keychain, or shell out for RAM.
 var (
-	bootstrapLocalSpecs           = discoveredServerSpecs
+	bootstrapLocalSpecs           = thisMachineSpecs
+	bootstrapOtherSpecs           = otherHostSpecs
 	bootstrapDefaultRoot          = defaultEndpoint
 	bootstrapKeyProbe    KeyProbe = envKeychainKeyProbe{}
 	bootstrapRAM                  = totalSystemRAM
@@ -167,6 +168,7 @@ func runGuidedBootstrap() {
 		Key:         bootstrapKeyProbe,
 		Guided:      interactiveGuidedSetup{In: os.Stdin, Out: os.Stdout},
 		Client:      bootstrapHTTPClient,
+		OtherSpecs:  bootstrapOtherSpecs,
 	}
 	if pickerUsable() {
 		run.Picker, run.ReadKey = bootstrapPicker, readKeyHidden
@@ -220,6 +222,10 @@ type bootstrapRun struct {
 	// nil keeps the one-question flow.
 	Picker  func(lineedit.View) error
 	ReadKey func(prompt string) string
+	// OtherSpecs lists candidates on the user's other machines. It runs only
+	// if they ask to look there; nil (every headless run) offers no such
+	// option.
+	OtherSpecs func() []localServerSpec
 }
 
 // bootstrapOutcome reports what run did, for tests.
@@ -259,22 +265,28 @@ func (b bootstrapRun) run() (ResolvedBackend, bootstrapOutcome) {
 
 	// With the picker, every option sits on one screen: a key found in
 	// env/keychain becomes the picker's first (recommended) row instead of
-	// winning before the servers are shown.
-	pickerMode := b.Interactive && b.Picker != nil && len(det.Servers) > 0
+	// winning before the servers are shown. With nothing running here, a key
+	// settles it without a picker; without one the picker still opens, for its
+	// "look on my other hosts" row.
+	pickerMode := b.Interactive && b.Picker != nil && (len(det.Servers) > 0 || b.OtherSpecs != nil)
 	key := b.Key
 	var hosted *ResolvedBackend
 	if pickerMode && key != nil {
 		if source, ok := key.Probe(); ok {
-			pick := curatedTopPick()
-			hosted = &ResolvedBackend{Source: source, Backend: llm.BackendOpenRouter, Endpoint: openRouterEndpoint, Model: pick.ID, Window: pick.Window}
-			key = nil
+			if len(det.Servers) == 0 {
+				pickerMode = false
+			} else {
+				pick := curatedTopPick()
+				hosted = &ResolvedBackend{Source: source, Backend: llm.BackendOpenRouter, Endpoint: openRouterEndpoint, Model: pick.ID, Window: pick.Window}
+				key = nil
+			}
 		}
 	}
 	resolver := &BackendResolver{
 		Config: fileConfigProbe{Path: b.ConfigPath},
 		Key:    key,
 		Local: localServerStage{Detection: det, Interactive: b.Interactive, In: b.In, Out: b.Out, Client: b.Client, Tier: b.Tier,
-			Picker: b.Picker, ReadKey: b.ReadKey, Hosted: hosted},
+			Picker: b.Picker, ReadKey: b.ReadKey, Hosted: hosted, OtherSpecs: b.OtherSpecs},
 	}
 	if b.Interactive && b.Guided != nil {
 		resolver.Guided = b.Guided
