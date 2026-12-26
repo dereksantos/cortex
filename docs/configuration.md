@@ -87,6 +87,8 @@ On a fleet router that describes itself (switchboard's `x-fleet` headers), a ses
 - **A pinned helper model isn't up:** that job uses the code model.
 - **Nothing suitable is up, or the router doesn't answer:** nothing changes.
 
+If the model is swapped out in the middle of a session, the refused request recovers the same way: it waits when the model is loading, otherwise continues on another loaded coding model (or, for a pinned helper, the code model), and says so. Cortex never asks the router to swap a model back by itself; `/model <name>` does.
+
 Each code-model switch is journaled (`model.substitution`). `network.self_heal: false` turns this off; the benchmark runners set it, so a run fails on a missing model instead of measuring a different one.
 
 ### `backend.fleet_control` — load the model `/model` switches to

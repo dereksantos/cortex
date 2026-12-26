@@ -34,6 +34,8 @@ func diagnoseModelError(err error) string {
 		return "the backend rejected the API key — check the key behind backend.key_env (or key_service) in .cortex/config.json"
 	case classModelMissing:
 		return fmt.Sprintf("%s was rejected as unknown by the backend — update models.* in .cortex/config.json, or run 'cortex model' to see what is served and what recently substituted", name)
+	case classNotLoaded:
+		return fmt.Sprintf("the backend refused %s (409) — on a fleet router that means another model holds its slot; /model <name> loads one, 'cortex model' lists what is served", name)
 	case classRateLimited:
 		return fmt.Sprintf("%s is rate-limiting after retries — wait a moment, switch models with /model, or run 'cortex model' for alternatives", name)
 	case classServer:

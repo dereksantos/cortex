@@ -30,6 +30,7 @@ const (
 	classAuth         modelErrClass = "auth"          // 401/403 — key problem, not model problem
 	classTimeout      modelErrClass = "timeout"       // request deadline exceeded
 	classUnreachable  modelErrClass = "unreachable"   // connection failure before any HTTP status
+	classNotLoaded    modelErrClass = "not-loaded"    // 409 from a fleet router: another model holds the slot
 	classUnknown      modelErrClass = ""              // everything else (incl. context overflow — handled elsewhere)
 )
 
@@ -77,6 +78,8 @@ func classifyStatus(status int, body string) modelErrClass {
 		return classAuth
 	case status == 404:
 		return classModelMissing
+	case status == 409:
+		return classNotLoaded
 	case status == 429:
 		return classRateLimited
 	case status >= 500:
@@ -94,9 +97,9 @@ func classifyStatus(status int, body string) modelErrClass {
 
 // classifyModelError resolves any error returned across the Sender seam to a
 // class: the typed path first (errors.As through Send's wrapping), then the
-// context sentinels, then bounded string sniffing for the streaming path
-// (pkg/llm/stream.go's "stream status %d" / "stream: request failed" shapes)
-// and the blocking transport-level shapes sendOnce wraps without a status.
+// context sentinels, then the status the streaming path bakes into its text
+// (errStatus), then bounded string sniffing for "stream: request failed" and
+// the blocking transport-level shapes sendOnce wraps without a status.
 // A user interrupt (context.Canceled) is never classified — healing and
 // diagnosis both stay out of the way of a deliberate cancel.
 func classifyModelError(err error) modelErrClass {
@@ -111,25 +114,12 @@ func classifyModelError(err error) modelErrClass {
 		return classTimeout
 	}
 	msg := err.Error()
+	// The streaming path's errors are plain text, but both of its shapes carry
+	// the status, so they classify exactly like the blocking path's.
+	if status := errStatus(err); status > 0 {
+		return classifyStatus(status, msg)
+	}
 	switch {
-	case strings.Contains(msg, "stream status 401"), strings.Contains(msg, "stream status 403"):
-		return classAuth
-	case strings.Contains(msg, "stream status 404"):
-		return classModelMissing
-	case strings.Contains(msg, "stream status 429"):
-		return classRateLimited
-	case strings.Contains(msg, "stream status 5"):
-		return classServer
-	case strings.Contains(msg, "stream status 4"):
-		// Remaining 4xx on the stream path: sniff the appended body for the
-		// unknown-model phrasings, mirroring classifyStatus's 400/422 case.
-		lower := strings.ToLower(msg)
-		for _, hint := range modelMissingBodyHints {
-			if strings.Contains(lower, hint) {
-				return classModelMissing
-			}
-		}
-		return classUnknown
 	case strings.Contains(msg, "request failed"),
 		strings.Contains(msg, "error executing agent request"),
 		strings.Contains(msg, "connection refused"):

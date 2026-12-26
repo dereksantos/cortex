@@ -9,7 +9,8 @@
 // continues. The config file is never rewritten; the receipt is one stderr
 // line plus a model.substitution journal event, exactly like the startup
 // preflight. Non-healable classes (auth, timeout, unreachable) pass through
-// untouched: swapping models cannot fix a revoked key or a dead endpoint.
+// untouched: swapping models cannot fix a revoked key or a dead endpoint. A
+// fleet router has no catalog to walk; fleet_heal.go recovers there.
 package main
 
 import (
@@ -94,8 +95,8 @@ func (cs *CortexSession) healingSender(role string, inner Sender) Sender {
 
 // tryHeal is one healing attempt for one failed call. It returns ok=false —
 // leaving the caller to surface the ORIGINAL error — whenever healing does
-// not apply (gate off, non-OpenRouter backend, non-healable class, user
-// cancel), the live catalog is unreachable (the endpoint is the problem;
+// not apply (gate off, a backend that is neither OpenRouter nor a fleet
+// router, non-healable class, user cancel), the live catalog is unreachable (the endpoint is the problem;
 // thrashing models would not help), or every candidate also failed.
 //
 // ok=false with a non-nil pendingFailure (pf) means the ladder walked but
@@ -104,11 +105,11 @@ func (cs *CortexSession) healingSender(role string, inner Sender) Sender {
 // pendingFailure's doc. ok=false with pf nil means healing does not apply at
 // all; the error passes through with no receipt attached.
 func (cs *CortexSession) tryHeal(ctx context.Context, role string, req *AgentRequest, inner Sender, cause error) (*AgentResponse, bool, bool, *pendingFailure) {
-	if cs.Config == nil || !cs.Config.isOpenRouter() || !cs.Config.selfHealEnabled() {
+	if cs.Config == nil || !cs.Config.selfHealEnabled() || ctx.Err() != nil {
 		return nil, false, false, nil
 	}
-	if ctx.Err() != nil {
-		return nil, false, false, nil
+	if !cs.Config.isOpenRouter() {
+		return cs.tryFleetHeal(ctx, role, req, inner, cause)
 	}
 	class := classifyModelError(cause)
 	if !class.healable() {

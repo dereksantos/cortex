@@ -547,7 +547,9 @@ follows `/model`, unless `subagents.<name>.model` pins it
 off, docs/thinking-models.md). The old shared `models.study` block still binds
 its five jobs, with a deprecation warning. On a fleet router, startup replaces a
 code model that isn't loaded with one that is, for the session only
-(`cmd/cortex/resident.go`; off with `network.self_heal: false`).
+(`cmd/cortex/resident.go`), and a request refused because its model was swapped
+out mid-session recovers the same way (`cmd/cortex/fleet_heal.go`; both off with
+`network.self_heal: false`).
 `embed` stays parsed-but-reserved for a future semantic `memory_search`
 (`CortexSession.resolveEmbedder` maps it to a remote OpenAI-compatible
 embedder, but nothing calls that yet — `memory_search` is text-based, and

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -676,7 +678,7 @@ func TestTurnReasoningFallbackToolRoundReceipt(t *testing.T) {
 
 // TestTurnRecoverableErrorJournalsAndRedacts is the issue #117 end-to-end
 // receipt: a mid-turn send fails AFTER progress (first round 200-with-tool-call,
-// second round HTTP 500), the loop recovers (StopReason error-recovered) and
+// second round HTTP 503 until the retries run out), the loop recovers (StopReason error-recovered) and
 // the turn SUCCEEDS — so err is nil and the provider's 500 + body would
 // otherwise vanish behind the finalize answer. The fix records them in two
 // places, both secrets-redacted:
@@ -715,8 +717,9 @@ func TestTurnRecoverableErrorJournalsAndRedacts(t *testing.T) {
 			)))
 			return
 		}
-		if calls == 2 {
-			// Second round (after the tool result): HTTP 500 echoing the
+		if sent, _ := io.ReadAll(r.Body); bytes.Contains(sent, []byte(`"tools":`)) {
+			// Second round (after the tool result), and every retry of it:
+			// one 503 alone would be retried away. HTTP 503 echoing the
 			// request's Authorization header in the body — the leak the
 			// redaction must catch. The SSE error path (wrapServerError)
 			// surfaces this as "<name> (500): server error: <body>".
@@ -726,7 +729,7 @@ func TestTurnRecoverableErrorJournalsAndRedacts(t *testing.T) {
 			fmt.Fprint(w, body)
 			return
 		}
-		// Third round: the tools-withheld finalize (the recovery) succeeds.
+		// Last round: the tools-withheld finalize (the recovery) succeeds.
 		w.Write([]byte(sseBody(
 			`{"choices":[{"delta":{"role":"assistant","content":"recovered answer"}}]}`,
 			`{"choices":[{"delta":{},"finish_reason":"stop"}]}`,
@@ -754,8 +757,8 @@ func TestTurnRecoverableErrorJournalsAndRedacts(t *testing.T) {
 	if res.LastError == nil {
 		t.Fatal("LastError = nil, want the recovered send's error carried on the result")
 	}
-	if calls != 3 {
-		t.Errorf("model calls = %d, want 3 (tool-call, 500, finalize)", calls)
+	if want := 1 + maxSendAttempts + 1; calls != want {
+		t.Errorf("model calls = %d, want %d (tool-call, the 503 and its retries, finalize)", calls, want)
 	}
 
 	// Exactly one model.recovered_error entry under .cortex/journal/model/,
