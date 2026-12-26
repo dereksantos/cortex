@@ -212,7 +212,7 @@ Minimal pinned example:
 ### Zero-config story
 
 With `backend.type` set to `"openrouter"` and **no** `models` block at all,
-both roles default to the top entry of the curated free-model table
+the code model defaults to the top entry of the curated free-model table
 (`cmd/cortex/curated.go` — currently `qwen/qwen3-coder:free`, a
 large-context coder model):
 
@@ -250,12 +250,11 @@ seats a backend wins:
    `backend.key_env` / `backend.key_service` naming where the key lives
    (the key itself is never written), and `models.code`
    seeded from the curated table's top pick.
-2. **A local model server** (`cmd/cortex/bootstrap_local.go`), probed
-   concurrently with a 2s deadline for the whole listing phase: Ollama
-   (`localhost:11434`, `/api/tags` + `/api/show`), LM Studio
-   (`localhost:1234`, `/api/v0/models`, else `/v1/models`), and a llama.cpp
-   server (`localhost:8080`, `/v1/models` + `/props`). The first server in
-   that order with a usable model wins.
+2. **A model server on this machine or one it already knows**
+   (`cmd/cortex/bootstrap_local.go`, `bootstrap_discover.go`). See
+   "Finding a model server" below. The first candidate in precedence order
+   with a usable model that answers a one-token test request wins. A server
+   on another machine is used only after an explicit yes.
 3. **The guided OpenRouter prompt** (terminal only): a pointer to
    https://openrouter.ai/keys and an `OpenRouter API key: ` prompt. Enter
    skips setup (nothing is written; `cortex` targets `localhost:4000` and
@@ -265,8 +264,11 @@ seats a backend wins:
 
 **Why a key comes first.** A key in the environment or the Keychain is
 something the user set up on purpose; a running local server may be there
-for other tools. When both exist, the key wins and the confirmation names
-the local server too:
+for other tools. With the picker (below), the key does not win before the
+servers are shown: OpenRouter is the picker's first, recommended row, so
+Enter (or ESC) keeps it and any server found is one arrow key away.
+Without the picker (headless, no TTY, `NO_COLOR`), the key wins and the
+confirmation names the server found too:
 
 ```
 cortex: configured a openrouter backend (openrouter-env) — saved to ~/.cortex/config.json
@@ -275,6 +277,87 @@ cortex: also found Ollama with qwen2.5-coder:14b (32k context). To use it instea
 
 To use the local server instead, replace the saved file with the shape
 shown under "Local model servers" below.
+
+#### Finding a model server
+
+First run looks on this machine only: `localhost`, and `host.docker.internal`
+inside a container.
+
+**Your other machines** are contacted only if you ask, and their names aren't
+read before that. In the picker, choose **look on my other hosts** (the last
+row). In a plain terminal, when nothing usable runs here, answer yes to
+`Look for model servers on your other hosts?` (Enter means no). Headless runs
+never look elsewhere. If you have an OpenRouter key and no local server, setup
+uses the key without opening the picker.
+
+When you ask, these hosts are tried, in order:
+
+1. Non-loopback names in `/etc/hosts`.
+2. `Host` entries in `~/.ssh/config`, addressed by their `HostName` when set.
+   Wildcard patterns, `Match` blocks and code hosts (GitHub, GitLab, …) are
+   skipped; `Include` is not followed.
+3. Online Tailscale peers from `tailscale status --json`, by tailnet address.
+
+Other hosts are resolved first: one that resolves to nothing is dropped,
+and names that share an address (`chatterbox` in `/etc/hosts` and its IP in
+`~/.ssh/config`) are probed once. At most 24 are kept.
+
+**Ports**, on each host tried: 11434 (Ollama), 1234 (LM Studio), 8080 (llama.cpp,
+LocalAI, MLX), 4000 (LiteLLM), 8000 (vLLM), 30000 (SGLang), 5000 (TabbyAPI),
+5001 (KoboldCpp), 1337 (Jan), 52415 (exo). All candidates are listed
+concurrently under one 2s deadline.
+
+**What answered.** A server is identified by its replies, not its port:
+Ollama's `/api/tags`, LM Studio's `/api/v0/models`, llama.cpp's `/props`,
+then a plain OpenAI `/v1/models` (vLLM is told apart by `owned_by`, and its
+`max_model_len` caps the window). A `401`/`403` with an OpenAI-style JSON
+error means the server needs an API key: it gets a hint naming its endpoint,
+never a seat. A bare `403` (macOS AirPlay Receiver holds `:5000`) is ignored.
+
+**Trying it.** Before a server is offered, `cortex` sends one chat request
+for one token (`trying <model> on <server>…`). It can take a while, since it
+may load the model. A server whose test request fails gets a hint and the
+next candidate is tried.
+
+**The picker.** On an interactive terminal (and unless `NO_COLOR` or
+`CORTEX_LOOP_RENDER=0` is set) every server found opens in one full-screen
+picker (`cmd/cortex/bootstrap_picker.go`, the same inspector as `/model` and
+`/sessions`), one row per model, grouped by host. This is the list after
+looking on other hosts:
+
+```
+model servers · 30 checked in 0.3s · enter uses a model or adds a key · esc skips · remote servers get your prompts and code
+❯ this machine             Ollama :11434  qwen2.5-coder:14b       14.8B  recommended · ok 0.4s
+                                          llama3.2:3b              3.2B
+  chatterbox (ssh config)  server :4000   —                              needs a key
+  gibson (tailscale)       vLLM :8000     Qwen3-Coder-30B    64k    30B  remote
+```
+
+The recommended option comes first, so Enter alone takes it: with an
+OpenRouter key already set up that is an `openrouter.ai  OpenRouter` row
+(the curated free pick, `recommended · hosted`), and the
+best server found is marked `best found`; ESC keeps OpenRouter. Typing
+filters. Enter on another model sends it the test request first and uses it
+if it answers; a failure is printed and the picker reopens with the row
+marked. Enter on a server that needs a key asks for the key (not echoed),
+then lists that server's models with it; the key is saved to the macOS
+Keychain as `cortex-backend-<host>-<port>` and the config names it in
+`backend.key_service` (where the Keychain is unavailable it lasts the
+session, and `cortex` says to export `CORTEX_BACKEND_KEY`). Picking a remote
+model is the yes for that machine. ESC skips to the next stage. Without the
+picker, the one-question flow below applies.
+
+**Another machine.** Your prompts and code would go to it, so:
+
+- Interactive: `Found … at http://100.123.88.86:8000, from tailscale. That is
+  another machine: your prompts and code will be sent to it. Use it? [y/N]`.
+  Enter means no.
+- Headless (`cortex turn`, piped input): never contacted. Set
+  `CORTEX_BACKEND=…` to use one.
+
+A remote server's models are not held to this machine's RAM tier (its own
+hardware decides what it can run). A pick is saved with `Source`
+`<kind>-network` instead of `<kind>-local`.
 
 #### Local model servers
 
@@ -561,7 +644,7 @@ config gate — every session with memory enabled gets both tiers. See
 | `fleet_discovery_timeout_sec` | 4 | Timeout for the `/model/info` fleet-discovery probe. |
 | `preflight_timeout_sec` | 4 | Timeout for the startup model preflight's `ListModels` call — also bounds the healing ladder's mid-session catalog fetch. |
 | `self_heal` | `true` | Model self-healing (`docs/model-self-healing.md`). On: a model call failing with a healable class (model unknown/retired; rate-limited or 5xx after the transport's own retries) marks the model dead for the session, walks the curated `:free` ladder (then catalog discovery), and re-issues the same pending request on the replacement — one stderr notice + a `model.substitution` journal event per switch, `model.failure` when nothing recovers. The startup preflight also substitutes a **pinned** OpenRouter model missing from the live catalog. Off: the preflight reverts to curated-picks-only and a failing model simply surfaces its classified error. OpenRouter only — there is no free suite behind a local endpoint. The config file is never rewritten either way. |
-| `ollama_probe_timeout_sec` | 2 | Timeout for the first-run setup's local-server listing (Ollama, LM Studio, llama.cpp). **Not actually reachable in practice**: this probe only ever runs on a true first run (no user config, no project config, no `$CORTEX_BACKEND` — see "Interactive first-run setup" above), which by definition means no config file exists yet to set this field from. Kept in the schema for documentation parity with the rest of `network.*`. |
+| `ollama_probe_timeout_sec` | 2 | Timeout for the first-run setup's model-server listing (see "Finding a model server"). **Not actually reachable in practice**: this probe only ever runs on a true first run (no user config, no project config, no `$CORTEX_BACKEND` — see "Interactive first-run setup" above), which by definition means no config file exists yet to set this field from. Kept in the schema for documentation parity with the rest of `network.*`. |
 | `compat_timeout_sec` | 300 | Sets the OpenAI-compatible client's fallback per-request timeout default (`pkg/llm`'s `DefaultCompatTimeoutSec`). Unlike every other timeout field on this page, **`CORTEX_COMPAT_TIMEOUT_SEC` (env) wins over this field** when both are set — matching the env knob's original subprocess-boundary rationale. A `models.<role>.request_timeout_sec` set explicitly still wins over both. |
 
 ## `serve.*` — `cortex serve` tunables

@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/dereksantos/cortex/internal/lineedit"
+	"github.com/dereksantos/cortex/pkg/llm"
 )
 
 // openRouterEnvVar is the env var name docs/configuration.md's examples
@@ -97,11 +98,13 @@ func decideBootstrap(userConfigExists, projectConfigExists, hasBackendEnv, inter
 // point them at fakes: no test may probe the real localhost servers, read
 // the real keychain, or shell out for RAM.
 var (
-	bootstrapLocalSpecs           = defaultLocalServerSpecs
+	bootstrapLocalSpecs           = thisMachineSpecs
+	bootstrapOtherSpecs           = otherHostSpecs
 	bootstrapDefaultRoot          = defaultEndpoint
 	bootstrapKeyProbe    KeyProbe = envKeychainKeyProbe{}
 	bootstrapRAM                  = totalSystemRAM
 	bootstrapHTTPClient           = &http.Client{}
+	bootstrapPicker               = inspectOnFreshTerminal
 )
 
 // maybeRunGuidedBootstrap runs decideBootstrap over the real environment
@@ -154,18 +157,23 @@ func printFirstRunHint(w io.Writer) {
 // runGuidedBootstrap is the interactive first run: prompts on stdin,
 // messages on stdout, failures on stderr.
 func runGuidedBootstrap() {
-	bootstrapRun{
+	run := bootstrapRun{
 		Interactive: true,
 		In:          os.Stdin,
 		Out:         os.Stdout,
 		Err:         os.Stderr,
 		ConfigPath:  userConfigPath(),
-		Specs:       bootstrapLocalSpecs,
+		Specs:       bootstrapLocalSpecs(),
 		Tier:        machineTier(),
 		Key:         bootstrapKeyProbe,
 		Guided:      interactiveGuidedSetup{In: os.Stdin, Out: os.Stdout},
 		Client:      bootstrapHTTPClient,
-	}.run()
+		OtherSpecs:  bootstrapOtherSpecs,
+	}
+	if pickerUsable() {
+		run.Picker, run.ReadKey = bootstrapPicker, readKeyHidden
+	}
+	run.run()
 }
 
 // runNonInteractiveBootstrap is the prompt-free first run: every message on
@@ -175,7 +183,7 @@ func runNonInteractiveBootstrap() {
 		Out:         os.Stderr,
 		Err:         os.Stderr,
 		ConfigPath:  userConfigPath(),
-		Specs:       bootstrapLocalSpecs,
+		Specs:       bootstrapLocalSpecs(),
 		DefaultRoot: bootstrapDefaultRoot,
 		Tier:        machineTier(),
 		Key:         bootstrapKeyProbe,
@@ -210,6 +218,14 @@ type bootstrapRun struct {
 	Key         KeyProbe
 	Guided      GuidedSetup
 	Client      *http.Client
+	// Picker and ReadKey drive the model-server picker (bootstrap_picker.go);
+	// nil keeps the one-question flow.
+	Picker  func(lineedit.View) error
+	ReadKey func(prompt string) string
+	// OtherSpecs lists candidates on the user's other machines. It runs only
+	// if they ask to look there; nil (every headless run) offers no such
+	// option.
+	OtherSpecs func() []localServerSpec
 }
 
 // bootstrapOutcome reports what run did, for tests.
@@ -237,7 +253,7 @@ func (b bootstrapRun) run() (ResolvedBackend, bootstrapOutcome) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		det = detectLocal(ctx, b.Client, b.Specs, b.Tier)
+		det = detectLocal(ctx, b.Client, b.Specs, b.Tier, b.Out)
 	}()
 	if !b.Interactive {
 		answers = endpointAnswers(ctx, b.Client, b.DefaultRoot)
@@ -247,10 +263,30 @@ func (b bootstrapRun) run() (ResolvedBackend, bootstrapOutcome) {
 		return ResolvedBackend{}, outcomeDefaultAnswers
 	}
 
+	// With the picker, every option sits on one screen: a key found in
+	// env/keychain becomes the picker's first (recommended) row instead of
+	// winning before the servers are shown. With nothing running here, a key
+	// settles it without a picker; without one the picker still opens, for its
+	// "look on my other hosts" row.
+	pickerMode := b.Interactive && b.Picker != nil && (len(det.Servers) > 0 || b.OtherSpecs != nil)
+	key := b.Key
+	var hosted *ResolvedBackend
+	if pickerMode && key != nil {
+		if source, ok := key.Probe(); ok {
+			if len(det.Servers) == 0 {
+				pickerMode = false
+			} else {
+				pick := curatedTopPick()
+				hosted = &ResolvedBackend{Source: source, Backend: llm.BackendOpenRouter, Endpoint: openRouterEndpoint, Model: pick.ID, Window: pick.Window}
+				key = nil
+			}
+		}
+	}
 	resolver := &BackendResolver{
 		Config: fileConfigProbe{Path: b.ConfigPath},
-		Key:    b.Key,
-		Local:  localServerStage{Detection: det, Interactive: b.Interactive, In: b.In, Out: b.Out, Client: b.Client},
+		Key:    key,
+		Local: localServerStage{Detection: det, Interactive: b.Interactive, In: b.In, Out: b.Out, Client: b.Client, Tier: b.Tier,
+			Picker: b.Picker, ReadKey: b.ReadKey, Hosted: hosted, OtherSpecs: b.OtherSpecs},
 	}
 	if b.Interactive && b.Guided != nil {
 		resolver.Guided = b.Guided
@@ -278,15 +314,20 @@ func (b bootstrapRun) run() (ResolvedBackend, bootstrapOutcome) {
 		return resolved, outcomeNone
 	}
 
+	if pickerMode {
+		fmt.Fprintf(b.Out, "cortex: using %s at %s (%s context) — saved to %s\n",
+			resolved.Model, resolved.Endpoint, windowLabel(resolved.Window), b.ConfigPath)
+		return resolved, outcomePersisted
+	}
 	if o := det.Offer; o != nil && resolved.Source == o.Source() {
 		fmt.Fprintf(b.Out, "cortex: using %s with %s (%s context) — saved to %s\n",
-			o.Spec.Name, resolved.Model, windowLabel(resolved.Window), b.ConfigPath)
+			o.Spec.where(), resolved.Model, windowLabel(resolved.Window), b.ConfigPath)
 		return resolved, outcomePersisted
 	}
 	fmt.Fprintf(b.Out, "cortex: configured a %s backend (%s) — saved to %s\n", resolved.Backend, resolved.Source, b.ConfigPath)
 	if o := det.Offer; o != nil {
 		fmt.Fprintf(b.Out, "cortex: also found %s with %s (%s context). To use it instead, see \"Interactive first-run setup\" in docs/configuration.md.\n",
-			o.Spec.Name, o.BaseModel, windowLabel(o.Window))
+			o.Spec.where(), o.BaseModel, windowLabel(o.Window))
 	}
 	return resolved, outcomePersisted
 }

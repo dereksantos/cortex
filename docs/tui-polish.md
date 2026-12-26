@@ -48,7 +48,11 @@ prose runs the full terminal width, and input has no completion.
   decorative sigils, no spinner frames, no box-drawing. One exception
   (2026-10-09, Derek): the prompt marker is `❯`. Information-bearing
   character cells (the `/context` grid) are allowed. Polish comes from color,
-  spacing and alignment.
+  spacing and alignment. **Relaxed 2026-11-23 (Derek):** "some limited use
+  of nicer text rendering is ok." Plain text stays the default; a richer
+  element is fine where it earns its place, as long as it still reads with
+  color stripped and the degradation paths below stay byte-exact. First
+  use: the first-run model-server picker's `❯` cursor marker.
 - **Hybrid TUI** (2026-08-06): the REPL stays scrollback-native (copy, paste,
   piping intact). Whole-screen surfaces are on-demand alt-screen inspectors
   (`internal/lineedit/inspect.go`) that restore scrollback on exit. No

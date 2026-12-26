@@ -225,7 +225,11 @@ line exactly as typed.
 The REPL is plain-text by decision (2026-07-19): no icon set (the old
 ◆▸✻⤷⚠✦ glyphs are gone), ANSI color and the context gauge are kept — with
 one exception Derek made 2026-10-09: the prompt marker is `❯`
-(`tools.PromptGlyph`). In a live REPL turn (anchored prompt —
+(`tools.PromptGlyph`). Derek relaxed the rule 2026-11-23: "some limited use
+of nicer text rendering is ok" — the default is still plain text, and any
+richer rendering must still read with color stripped and keep the
+degradation paths byte-exact (docs/tui-polish.md). First use: the
+first-run model-server picker marks its cursor row with `❯`. In a live REPL turn (anchored prompt —
 `tools.BeginTurn(live)`), every tool call prints ONE line when it finishes —
 `HH:MM:SS  verb     target …  result`, verb in a fixed column, result (diff
 `+9 -2`, a summary, elapsed past 1s) right-aligned at the content width
@@ -515,10 +519,16 @@ and its config is the user layer only.
 On a true first run (no user config, no project config, no
 `CORTEX_BACKEND`) the REPL and `cortex turn` resolve a backend and save it
 to the user config (`cmd/cortex/bootstrap*.go`): an OpenRouter key from
-env/keychain, then a local model server (Ollama, LM Studio, llama.cpp —
-model picked by name and RAM tier, both roles set to it, Ollama given a
-`num_ctx` variant because its `/v1` API cannot set the context per
-request), then (terminal only) the guided OpenRouter key prompt. See
+env/keychain, then a model server (Ollama, LM Studio, llama.cpp, vLLM, or
+any OpenAI-compatible server) on this machine — or, only when the user asks,
+on hosts it already knows (`/etc/hosts`, `~/.ssh/config`, online Tailscale
+peers) — crossed with the common inference ports and identified by what each answers
+(`cmd/cortex/bootstrap_discover.go`); the first candidate in that fixed
+order whose model answers a one-token test request wins, and a server on
+another machine is seated only after an interactive yes (model picked by
+name and RAM tier, Ollama given a `num_ctx` variant
+because its `/v1` API cannot set the context per request), then (terminal
+only) the guided OpenRouter key prompt. See
 "Interactive first-run setup" in `docs/configuration.md`.
 
 ```json

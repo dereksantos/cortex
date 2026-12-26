@@ -3,15 +3,14 @@
 // machine, pick a model it has installed, and seat it with a context window
 // the server will actually honor.
 //
-// Three servers are probed, concurrently, on their default ports:
-//
-//   - Ollama     http://localhost:11434  (/api/tags, /api/show)
-//   - LM Studio  http://localhost:1234   (/api/v0/models, else /v1/models)
-//   - llama.cpp  http://localhost:8080   (/v1/models, /props)
-//
-// The first server (in that order) with a usable model wins. A server that
-// is up but has no usable model contributes a one-line hint naming the
-// command that fixes it; nothing is ever downloaded.
+// The candidates — this machine and the hosts it already knows, crossed with
+// the common inference ports — come from bootstrap_discover.go, which also
+// identifies each server by what it answers (Ollama, LM Studio, llama.cpp,
+// vLLM, or a plain OpenAI-compatible server). They are listed concurrently;
+// the first in precedence order with a usable model that answers a one-token
+// test request wins. A server that is up but has no usable model (or needs a
+// key, or failed the test) contributes a one-line hint; nothing is ever
+// downloaded. A server on another machine is only used after a yes.
 //
 // The Ollama context trap: Ollama's OpenAI-compatible /v1 endpoint — the
 // only request path cmd/cortex has — has no per-request way to set the
@@ -32,6 +31,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -39,6 +39,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dereksantos/cortex/internal/lineedit"
 	"github.com/dereksantos/cortex/pkg/llm"
 )
 
@@ -52,21 +53,42 @@ const (
 	kindOllama   localServerKind = "ollama"
 	kindLMStudio localServerKind = "lmstudio"
 	kindLlamaCpp localServerKind = "llamacpp"
+	kindVLLM     localServerKind = "vllm"
+	kindOpenAI   localServerKind = "openai"
+	// kindAuto is a candidate whose kind is not known yet: listing it
+	// fingerprints the server (bootstrap_discover.go) and fills Kind in.
+	kindAuto localServerKind = ""
 )
 
-// localServerSpec is one server to probe: its kind, display name, and root
-// URL (no /v1 suffix).
+// localServerSpec is one server to probe: its kind (kindAuto to
+// fingerprint it), display name, and root URL (no /v1 suffix).
 type localServerSpec struct {
 	Kind localServerKind
 	Name string
 	Root string
+	// Host is the host's display name ("gibson"); Origin where it came from
+	// ("tailscale"). Both empty for a spec built by hand.
+	Host   string
+	Origin string
+	// Remote marks a server on another machine: prompts and code would be
+	// sent there, so it is only seated after an interactive yes.
+	Remote bool
 }
 
-// defaultLocalServerSpecs are the default ports, in precedence order.
-var defaultLocalServerSpecs = []localServerSpec{
-	{Kind: kindOllama, Name: "Ollama", Root: "http://localhost:11434"},
-	{Kind: kindLMStudio, Name: "LM Studio", Root: "http://localhost:1234"},
-	{Kind: kindLlamaCpp, Name: "llama.cpp", Root: "http://localhost:8080"},
+// where names the server for the user: "Ollama", "Ollama on gibson", or —
+// for a server known only by its API — "a model server on chatterbox
+// (:4000)", the port being the one thing that tells two of those apart.
+func (s localServerSpec) where() string {
+	name := s.Name
+	if s.Remote && s.Host != "" {
+		name += " on " + s.Host
+	}
+	if s.Kind == kindOpenAI {
+		if u, err := url.Parse(s.Root); err == nil && u.Port() != "" {
+			name += " (:" + u.Port() + ")"
+		}
+	}
+	return name
 }
 
 const (
@@ -117,6 +139,11 @@ type localModel struct {
 type localServer struct {
 	Spec   localServerSpec
 	Models []localModel
+	// NeedsKey is a server that refused its model listing (401/403): it is
+	// there, but cannot be used without an API key.
+	NeedsKey bool
+	// Key is the API key the user gave for it in the picker ("" for none).
+	Key string
 }
 
 // localOffer is the stage's proposal: which server and model to seat, with
@@ -138,6 +165,8 @@ type localOffer struct {
 	// ParamsB is the picked model's parameter count in billions; 0 when the
 	// server did not report one.
 	ParamsB float64
+	// Key is the server's API key, when the user gave one in the picker.
+	Key string
 }
 
 // smallModelParamsB is the size below which the stage tells the user that a
@@ -159,8 +188,14 @@ func smallModelHint(o localOffer, interactive bool) string {
 	return "this is a small model, and small models often fail at multi-step agent work. For a free hosted model, set OPENROUTER_API_KEY and remove the saved config."
 }
 
-// Source is the ResolvedBackend.Source for this offer, e.g. "ollama-local".
-func (o localOffer) Source() string { return string(o.Spec.Kind) + "-local" }
+// Source is the ResolvedBackend.Source for this offer, e.g. "ollama-local",
+// or "ollama-network" for a server on another machine.
+func (o localOffer) Source() string {
+	if o.Spec.Remote {
+		return string(o.Spec.Kind) + "-network"
+	}
+	return string(o.Spec.Kind) + "-local"
+}
 
 // Endpoint is the OpenAI-compatible base URL persisted as backend.endpoint.
 func (o localOffer) Endpoint() string { return strings.TrimRight(o.Spec.Root, "/") + "/v1" }
@@ -172,25 +207,63 @@ type localDetection struct {
 	// Hints holds one fix-it line per server that answered but had no
 	// usable model, in precedence order.
 	Hints []string
+	// Servers is every server that answered, in precedence order — what the
+	// picker (bootstrap_picker.go) shows.
+	Servers []localServer
+	// Tested holds each test request sent so far (smokeKey).
+	Tested map[string]smokeResult
+	// Checked is how many candidates were probed; Took how long listing took.
+	Checked int
+	Took    time.Duration
+	// Note is one extra remark for the picker's title.
+	Note string
 }
 
 // detectLocal probes specs concurrently, then walks the servers that
-// answered in spec order and returns the first usable offer. tier is the
-// RAM-tier suggestion (suggestModels) that sets the parameter-count cap and
-// the window ceiling.
-func detectLocal(ctx context.Context, client *http.Client, specs []localServerSpec, tier ModelSuggestion) localDetection {
+// answered in spec order and returns the first usable offer that answers a
+// one-token test request (smokeOffer). tier is the RAM-tier suggestion
+// (suggestModels) that sets the parameter-count cap and the window ceiling
+// for this machine's servers. progress, when non-nil, gets one line per
+// test request (it can take a while: it may load the model).
+func detectLocal(ctx context.Context, client *http.Client, specs []localServerSpec, tier ModelSuggestion, progress io.Writer) localDetection {
+	start := time.Now()
 	servers := listLocalServers(ctx, client, specs)
-	var det localDetection
+	det := localDetection{Servers: servers, Tested: map[string]smokeResult{}, Checked: len(specs), Took: time.Since(start)}
 	for _, s := range servers {
-		offer, ok := offerFor(ctx, client, s, tier)
-		if ok {
-			det.Offer = &offer
-			det.Hints = nil
-			return det
+		if s.NeedsKey {
+			det.Hints = append(det.Hints, needsKeyHint(s.Spec))
+			continue
 		}
-		det.Hints = append(det.Hints, noModelHint(s.Spec, tier))
+		offer, ok := offerFor(ctx, client, s, tier)
+		if !ok {
+			det.Hints = append(det.Hints, noModelHint(s.Spec, tier))
+			continue
+		}
+		if progress != nil {
+			fmt.Fprintf(progress, "cortex: trying %s on %s…\n", offer.BaseModel, offer.Spec.where())
+		}
+		tried := time.Now()
+		err := smokeOffer(ctx, client, offer)
+		if err != nil {
+			det.Tested[smokeKey(offer.Spec.Root, offer.BaseModel)] = smokeResult{Err: shortErr(err)}
+		} else {
+			det.Tested[smokeKey(offer.Spec.Root, offer.BaseModel)] = smokeResult{OK: true, Took: time.Since(tried)}
+		}
+		if err != nil {
+			det.Hints = append(det.Hints, fmt.Sprintf("%s at %s lists %s, but a test request failed: %v", offer.Spec.where(), offer.Spec.Root, offer.BaseModel, err))
+			continue
+		}
+		det.Offer = &offer
+		det.Hints = nil
+		return det
 	}
 	return det
+}
+
+// needsKeyHint is the line for a server that wants an API key.
+func needsKeyHint(spec localServerSpec) string {
+	return fmt.Sprintf("found %s at %s, but it needs an API key. To use it, write a backend block with its endpoint (%s/v1) and key_env or key_service — see docs/configuration.md.",
+		spec.where(), spec.Root, spec.Root)
 }
 
 // listLocalServers runs every spec's listing concurrently under one
@@ -210,6 +283,11 @@ func listLocalServers(ctx context.Context, client *http.Client, specs []localSer
 				err    error
 			)
 			switch spec.Kind {
+			case kindAuto:
+				if s, ok := fingerprintServer(ctx, client, spec); ok {
+					results[i] = &s
+				}
+				return
 			case kindOllama:
 				models, err = listOllamaModels(ctx, client, spec.Root)
 			case kindLMStudio:
@@ -238,7 +316,13 @@ func listLocalServers(ctx context.Context, client *http.Client, specs []localSer
 // offerFor picks a model on one server and sizes its window. ok is false
 // when the server has no usable model.
 func offerFor(ctx context.Context, client *http.Client, s localServer, tier ModelSuggestion) (localOffer, bool) {
-	ranked := rankLocalModels(s.Models, tierParamCap(tier))
+	// A remote server's size limit is its own machine's, which this one
+	// can't see: what it serves is what it can run, so no parameter cap.
+	capB := tierParamCap(tier)
+	if s.Spec.Remote {
+		capB = 0
+	}
+	ranked := rankLocalModels(s.Models, capB)
 	if len(ranked) == 0 {
 		return localOffer{}, false
 	}
@@ -264,7 +348,14 @@ func offerFor(ctx context.Context, client *http.Client, s localServer, tier Mode
 	}
 
 	desired := tier.Code.Window
-	if pick.ContextLength > 0 && pick.ContextLength < desired {
+	switch {
+	case s.Spec.Remote && pick.ServedContext > 0:
+		// Another machine's window is its own: what it serves, not what
+		// this machine's RAM tier would run.
+		desired = pick.ServedContext
+	case s.Spec.Remote && pick.ContextLength > 0:
+		desired = pick.ContextLength
+	case pick.ContextLength > 0 && pick.ContextLength < desired:
 		desired = pick.ContextLength
 	}
 	offer := localOffer{Spec: s.Spec, BaseModel: pick.ID, Model: pick.ID, Window: desired, ParamsB: pick.ParamsB}
@@ -427,9 +518,12 @@ func noModelHint(spec localServerSpec, tier ModelSuggestion) string {
 		return fmt.Sprintf("Ollama is running, but it has no model Cortex can use (Cortex needs a chat model that can call tools). To add one, run: ollama pull %s", tier.Code.Model)
 	case kindLMStudio:
 		return fmt.Sprintf("LM Studio is running, but it has no model Cortex can use (Cortex needs a chat model that can call tools). Download one in LM Studio, for example Qwen2.5 Coder %s Instruct.", size)
-	default:
+	case kindLlamaCpp:
 		return fmt.Sprintf("%s is running at %s, but it serves no model Cortex can use. Restart it with a coding model, for example: llama-server --jinja -c %d -hf Qwen/Qwen2.5-Coder-%s-Instruct-GGUF",
-			spec.Name, spec.Root, tier.Code.Window, size)
+			spec.where(), spec.Root, tier.Code.Window, size)
+	default:
+		return fmt.Sprintf("%s is running at %s, but it serves no model Cortex can use (Cortex needs a chat model that can call tools).",
+			spec.where(), spec.Root)
 	}
 }
 
@@ -734,17 +828,95 @@ type localServerStage struct {
 	In          io.Reader
 	Out         io.Writer
 	Client      *http.Client
+	Tier        ModelSuggestion
+	// Picker, when set, shows every server found in the inspector instead
+	// of the one-question flow (bootstrap_picker.go); ReadKey reads an API
+	// key for a server that needs one. Both nil off a rendering terminal.
+	Picker  func(lineedit.View) error
+	ReadKey func(prompt string) string
+	// Hosted is the OpenRouter backend a key in env/keychain would seat,
+	// shown as the picker's first row; nil when there is no key.
+	Hosted *ResolvedBackend
+	// OtherSpecs lists candidates on the user's other machines, called only
+	// once they ask to look there; nil when that isn't offered.
+	OtherSpecs func() []localServerSpec
+}
+
+// lookElsewhere asks, off the picker, whether to try the user's other machines
+// when this one has nothing to use. Enter means no.
+func (s *localServerStage) lookElsewhere() {
+	if !s.Interactive || s.OtherSpecs == nil {
+		return
+	}
+	fmt.Fprint(s.Out, "Look for model servers on your other hosts? This connects to the machines in your hosts file, ssh config and Tailscale. [y/N] ")
+	answer := strings.ToLower(strings.TrimSpace(readLineUnbuffered(s.In)))
+	if answer != "y" && answer != "yes" {
+		return
+	}
+	specs := s.OtherSpecs()
+	s.Detection = detectLocal(context.Background(), s.Client, specs, s.Tier, s.Out)
+	if len(s.Detection.Servers) == 0 {
+		fmt.Fprintf(s.Out, "cortex: no model servers found on %s.\n", hostCount(specs))
+	}
+}
+
+// hostCount is "1 other host" or "N other hosts" for a candidate list.
+func hostCount(specs []localServerSpec) string {
+	hosts := map[string]bool{}
+	for _, sp := range specs {
+		hosts[hostOf(sp.Root)] = true
+	}
+	if len(hosts) == 1 {
+		return "1 other host"
+	}
+	return fmt.Sprintf("%d other hosts", len(hosts))
 }
 
 func (s localServerStage) Probe() (ResolvedBackend, bool) {
-	o := s.Detection.Offer
-	if o == nil {
-		for _, h := range s.Detection.Hints {
-			fmt.Fprintln(s.Out, "cortex: "+h)
+	if s.Interactive && s.Picker != nil && (len(s.Detection.Servers) > 0 || s.OtherSpecs != nil) {
+		o, useHosted, ok := s.pickInteractively()
+		switch {
+		case useHosted:
+			return *s.Hosted, true
+		case ok:
+			return s.seat(o), true
+		case s.Hosted != nil:
+			// ESC with a key on hand keeps the default the key always gave.
+			fmt.Fprintln(s.Out, "Keeping OpenRouter (your key is already set up).")
+			return *s.Hosted, true
 		}
 		return ResolvedBackend{}, false
 	}
-	if s.Interactive {
+	hints := func() {
+		for _, h := range s.Detection.Hints {
+			fmt.Fprintln(s.Out, "cortex: "+h)
+		}
+		s.Detection.Hints = nil
+	}
+	if s.Detection.Offer == nil {
+		hints()
+		s.lookElsewhere()
+	}
+	o := s.Detection.Offer
+	if o == nil {
+		hints()
+		return ResolvedBackend{}, false
+	}
+	if o.Spec.Remote {
+		// Prompts and code would go to another machine: never without a yes.
+		if !s.Interactive {
+			fmt.Fprintf(s.Out, "cortex: found %s with %s at %s (from %s), on another machine. Run cortex in a terminal once to confirm it, or set CORTEX_BACKEND=%s.\n",
+				o.Spec.where(), o.BaseModel, o.Spec.Root, o.Spec.Origin, o.Endpoint())
+			return ResolvedBackend{}, false
+		}
+		fmt.Fprintf(s.Out, "Found %s with %s (%s context) at %s, from %s.\nThat is another machine: your prompts and code will be sent to it. Use it? [y/N] ",
+			o.Spec.where(), o.BaseModel, windowLabel(o.Window), o.Spec.Root, o.Spec.Origin)
+		answer := strings.ToLower(strings.TrimSpace(readLineUnbuffered(s.In)))
+		if answer != "y" && answer != "yes" {
+			fmt.Fprintf(s.Out, "Skipped %s.\n", o.Spec.where())
+			return ResolvedBackend{}, false
+		}
+	} else if s.Interactive {
 		if h := smallModelHint(*o, true); h != "" {
 			fmt.Fprintf(s.Out, "Found %s with %s (%s context).\n%s\nUse it? [Y/n] ", o.Spec.Name, o.BaseModel, windowLabel(o.Window), h)
 		} else {
@@ -756,13 +928,20 @@ func (s localServerStage) Probe() (ResolvedBackend, bool) {
 			return ResolvedBackend{}, false
 		}
 	}
-	if o.Note != "" {
-		fmt.Fprintln(s.Out, "cortex: note: "+o.Note)
-	}
 	if !s.Interactive {
 		if h := smallModelHint(*o, false); h != "" {
 			fmt.Fprintln(s.Out, "cortex: note: "+h)
 		}
+	}
+	return s.seat(*o), true
+}
+
+// seat applies an accepted offer: prints its note, creates the Ollama
+// num_ctx variant when needed, saves a picker-given key, and returns the
+// backend to persist.
+func (s localServerStage) seat(o localOffer) ResolvedBackend {
+	if o.Note != "" {
+		fmt.Fprintln(s.Out, "cortex: note: "+o.Note)
 	}
 	model := o.Model
 	if o.DeriveNumCtx {
@@ -775,13 +954,16 @@ func (s localServerStage) Probe() (ResolvedBackend, bool) {
 				o.Model, o.BaseModel, o.Window)
 		}
 	}
+	keyEnv, keyService := s.keyRef(o)
 	return ResolvedBackend{
-		Source:   o.Source(),
-		Backend:  llm.Backend(o.Spec.Kind),
-		Endpoint: o.Endpoint(),
-		Model:    model,
-		Window:   o.Window,
-	}, true
+		Source:     o.Source(),
+		Backend:    llm.Backend(o.Spec.Kind),
+		Endpoint:   o.Endpoint(),
+		Model:      model,
+		Window:     o.Window,
+		KeyEnv:     keyEnv,
+		KeyService: keyService,
+	}
 }
 
 // readLineUnbuffered reads up to and including '\n' one byte at a time, so
