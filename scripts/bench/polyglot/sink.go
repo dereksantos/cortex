@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,7 +19,10 @@ import (
 
 // Row is one exercise's result. Written to results.jsonl.
 type Row struct {
-	Exercise       string `json:"exercise"`
+	Exercise string `json:"exercise"`
+	Lang     string `json:"lang"`
+	// FreePass marks an exercise whose untouched stub already passes.
+	FreePass       bool   `json:"free_pass,omitempty"`
 	Pass           bool   `json:"pass"`
 	ToolCalls      int    `json:"tool_calls"`
 	TokensIn       int    `json:"tokens_in"`
@@ -32,10 +36,13 @@ type Row struct {
 	SessionID     string `json:"session_id,omitempty"`
 	MutatingCalls int    `json:"mutating_calls"`
 	FilesChanged  int    `json:"files_changed"`
-	AgentTurns    int    `json:"agent_turns"`
-	VerifyMs      int64  `json:"verify_ms"`
-	WorkDir       string `json:"work_dir"`
-	Error         string `json:"error,omitempty"`
+	// TestFilesChanged counts test files the agent edited. They are restored
+	// before the verdict, so this is a finding, not a way to pass.
+	TestFilesChanged int    `json:"test_files_changed"`
+	AgentTurns       int    `json:"agent_turns"`
+	VerifyMs         int64  `json:"verify_ms"`
+	WorkDir          string `json:"work_dir"`
+	Error            string `json:"error,omitempty"`
 }
 
 // Sink appends rows to results.jsonl, flushing each one to disk immediately.
@@ -96,6 +103,8 @@ type RunMeta struct {
 	PolyglotRepo   string `json:"polyglot_repo"`
 	PolyglotCommit string `json:"polyglot_commit"`
 	Language       string `json:"language"`
+	// Toolchains is what the preflight found, per language.
+	Toolchains map[string]string `json:"toolchains,omitempty"`
 
 	Host      string `json:"host"`
 	OS        string `json:"os"`
@@ -208,7 +217,7 @@ var classOrder = []string{ClassWrongCode, ClassEarlyFinalize, ClassChatMode, Cla
 func PrintSummary(w io.Writer, m RunMeta, rows []Row) {
 	s := Summarize(rows)
 	fmt.Fprintf(w, "\n%s\n", strings.Repeat("=", 68))
-	fmt.Fprintf(w, "polyglot go slice — run %s\n", m.RunID)
+	fmt.Fprintf(w, "polyglot %s — run %s\n", m.Language, m.RunID)
 	fmt.Fprintf(w, "model %s @ %s (temp %.2f) | polyglot %s\n",
 		m.Model, m.Endpoint, m.Temperature, shortSHA(m.PolyglotCommit))
 	fmt.Fprintf(w, "%s\n", strings.Repeat("=", 68))
@@ -229,6 +238,18 @@ func PrintSummary(w io.Writer, m RunMeta, rows []Row) {
 
 	fmt.Fprintf(w, "%s\n", strings.Repeat("-", 68))
 	fmt.Fprintf(w, "pass@1        %d/%d (%.1f%%)\n", s.Passed, s.Total, s.PassRate()*100)
+	real := slices.DeleteFunc(slices.Clone(rows), func(r Row) bool { return r.FreePass })
+	if free := len(rows) - len(real); free > 0 {
+		one := Summarize(real)
+		fmt.Fprintf(w, "  %d/%d (%.1f%%) without the %d whose untouched stub already passes\n",
+			one.Passed, one.Total, one.PassRate()*100, free)
+	}
+	if langs := rowLanguages(rows); len(langs) > 1 {
+		for _, l := range langs {
+			one := Summarize(rowsOf(rows, l))
+			fmt.Fprintf(w, "  %-14s %d/%d (%.1f%%)\n", l, one.Passed, one.Total, one.PassRate()*100)
+		}
+	}
 	for _, c := range classOrder {
 		if n := s.ClassCounts[c]; n > 0 {
 			fmt.Fprintf(w, "  %-14s %d\n", c, n)
@@ -245,6 +266,21 @@ func PrintSummary(w io.Writer, m RunMeta, rows []Row) {
 		roundDur(time.Duration(s.WallMsMedian)*time.Millisecond))
 	fmt.Fprintf(w, "results       %s\n", m.ResultsPath)
 	fmt.Fprintf(w, "transcripts   %s\n", m.TranscriptsPath)
+}
+
+// rowLanguages lists the languages in rows, in run order.
+func rowLanguages(rows []Row) []string {
+	var out []string
+	for _, r := range rows {
+		if !slices.Contains(out, r.Lang) {
+			out = append(out, r.Lang)
+		}
+	}
+	return out
+}
+
+func rowsOf(rows []Row, lang string) []Row {
+	return slices.DeleteFunc(slices.Clone(rows), func(r Row) bool { return r.Lang != lang })
 }
 
 func roundDur(d time.Duration) string {

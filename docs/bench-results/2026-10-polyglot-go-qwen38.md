@@ -21,6 +21,14 @@ The first full Go slice since the `early_finalize` fix (7074732), asked for in
 
 ## Reading it
 
+- **Three exercises pass without any work** (`counter`, `ledger`, `markdown`),
+  found later by the runner's `--self-check`. Two of them are in the 36, so on
+  the 36 exercises that test something the score is **34/36 (94%)**.
+- **The answers weren't leaked.** Three exercises shipped worked solutions in
+  `.approaches/`, which the runner then copied. The transcripts show the folder
+  being listed and never opened, and no test file was changed. The runner now
+  leaves such folders out and restores the tests before scoring.
+
 - The August smoke runs (1/3 and 0/3) failed on `early_finalize`; this run has
   none. They used a different model (qwen3-coder), so this doesn't show how much
   of the change is the fix.
