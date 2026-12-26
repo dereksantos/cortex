@@ -209,3 +209,5 @@ setup, result, what went wrong during the run, analysis, and the commands
   prompt and tool-call-cap A/B; why cortex loses.
 - [2026-10 — Aider polyglot, Go slice, qwen3.8-27b](bench-results/2026-10-polyglot-go-qwen38.md):
   36/39 at the first round; the three failures are timeouts, none `early_finalize`.
+- [2026-12 — Aider polyglot, Python, C++ and Rust, qwen3.8-27b](bench-results/2026-12-polyglot-python-cpp-rust-qwen38.md):
+  83/90 (Python 33/34, C++ 26/26, Rust 24/30); six of the seven misses are timeouts.
