@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# scripts/bench/polyglot/run.sh — score cortex on the Go slice of the
-# Exercism polyglot benchmark set (the corpus Aider's polyglot benchmark uses).
+# scripts/bench/polyglot/run.sh — score cortex on the Exercism polyglot benchmark set (the corpus Aider's polyglot benchmark uses).
 #
 # This wrapper owns reproducibility: it pins the exercise checkout to an exact
 # commit, builds the cortex binary under test from the current tree, then hands
@@ -8,15 +7,17 @@
 # exercises and writes the structured record.
 #
 # Scoring is deterministic — the exercises ship unit tests, so the verdict is
-# `go test ./...`'s exit code. No LLM judges anything.
+# their exit code. No LLM judges anything.
 #
 # Usage:
 #   ./scripts/bench/polyglot/run.sh --only 3                  # smoke test
 #   ./scripts/bench/polyglot/run.sh --exercise wordy,matrix
 #   ./scripts/bench/polyglot/run.sh --model qwen3.8-27b --timeout 15m
-#   ./scripts/bench/polyglot/run.sh                           # FULL 39-exercise slice
+#   ./scripts/bench/polyglot/run.sh                           # FULL Go slice, 39 exercises
+#   ./scripts/bench/polyglot/run.sh --lang python,rust --only 2
+#   ./scripts/bench/polyglot/run.sh --lang all --self-check    # no model: is the setup sound?
 #
-# The full slice occupies the local GPU for hours. Run it deliberately.
+# A full slice occupies the local GPU for hours. Run it deliberately.
 #
 # Caches live under .cortex/bench/ (gitignored, regeneratable): the pinned
 # checkout and the built binaries. RESULTS do not: each run's directory
@@ -70,4 +71,5 @@ cd "$repo_root"   # the driver records this tree's commit (and a dirty tree's pa
 exec "${bin_dir}/polyglotbench" \
   --src "$src_dir" \
   --cortex "${bin_dir}/cortex" \
+  --node-modules "${bench_root}/polyglot-js/node_modules" \
   "$@"

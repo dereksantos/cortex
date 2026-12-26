@@ -54,6 +54,9 @@ type options struct {
 	cortexBin   string
 	runID       string
 	exercises   string
+	lang        string
+	nodeModules string
+	selfCheck   bool
 	only        int
 	model       string
 	studyModel  string
@@ -90,7 +93,10 @@ func parseFlags() *options {
 	flag.StringVar(&o.cortexBin, "cortex", "", "path to the cortex binary under test (required)")
 	flag.StringVar(&o.runID, "run-id", "", "run directory name (default: UTC timestamp)")
 	flag.StringVar(&o.exercises, "exercise", "", "comma-separated exercise names to run (overrides --only)")
-	flag.IntVar(&o.only, "only", 0, "run only the first N exercises in name order (0 = all)")
+	flag.IntVar(&o.only, "only", 0, "run only the first N exercises of each language in name order (0 = all)")
+	flag.StringVar(&o.lang, "lang", "go", "languages to run: "+strings.Join(languageKeys(), ", ")+", a comma list, or all")
+	flag.StringVar(&o.nodeModules, "node-modules", "", "node_modules directory holding the JavaScript exercises' test packages")
+	flag.BoolVar(&o.selfCheck, "self-check", false, "no model: check that every reference solution passes and every untouched stub fails, then exit")
 	flag.StringVar(&o.model, "model", defaultModel, "model id for the `code` role")
 	flag.StringVar(&o.studyModel, "study-model", defaultStudyModel, "model id for the `study` role")
 	flag.IntVar(&o.window, "window", defaultWindow, "context window, tokens")
@@ -100,7 +106,7 @@ func parseFlags() *options {
 	flag.StringVar(&o.keyEnv, "key-env", "", "env var holding the backend API key (remote backends)")
 	flag.StringVar(&o.keyService, "key-service", "", "keychain service holding the backend API key (remote backends)")
 	flag.DurationVar(&o.turnTimeout, "timeout", 10*time.Minute, "per-exercise wall-clock budget for the cortex turn")
-	flag.DurationVar(&o.testTimeout, "test-timeout", 2*time.Minute, "per-exercise budget for `go test ./...`")
+	flag.DurationVar(&o.testTimeout, "test-timeout", 2*time.Minute, "per-exercise budget for the test commands")
 	flag.BoolVar(&o.list, "list", false, "list the discovered exercises and exit")
 	flag.BoolVar(&o.ephemeral, "ephemeral", false, "allow --out inside a git working tree (throwaway runs only; such results are not durable)")
 	flag.StringVar(&o.decideModel, "decide-model", "", "run the shadow decider with this model (off when empty; docs/decide.md)")
@@ -114,15 +120,26 @@ func parseFlags() *options {
 func run() error {
 	o := parseFlags()
 
-	all, err := DiscoverExercises(o.srcRoot)
+	langs, err := parseLanguages(o.lang)
 	if err != nil {
 		return err
 	}
+	byLang := make([][]Exercise, len(langs))
+	for i, l := range langs {
+		if byLang[i], err = DiscoverExercises(o.srcRoot, l); err != nil {
+			return err
+		}
+	}
 	if o.list {
-		for _, e := range all {
-			fmt.Println(e.Name)
+		for _, exs := range byLang {
+			for _, e := range exs {
+				fmt.Println(e.ID())
+			}
 		}
 		return nil
+	}
+	if o.selfCheck {
+		o.cortexBin = "unused"
 	}
 	for _, req := range []struct{ name, val string }{
 		{"--src", o.srcRoot}, {"--cortex", o.cortexBin},
@@ -140,12 +157,26 @@ func run() error {
 			}
 		}
 	}
-	selected, err := SelectExercises(all, names, o.only)
+	selected, err := SelectExercises(byLang, names, o.only)
 	if err != nil {
 		return err
 	}
 	if len(selected) == 0 {
 		return errors.New("no exercises selected")
+	}
+	if o.nodeModules != "" {
+		if o.nodeModules, err = filepath.Abs(o.nodeModules); err != nil {
+			return fmt.Errorf("failed to resolve --node-modules: %w", err)
+		}
+	}
+	toolchains := map[string]string{}
+	for _, l := range langs {
+		if toolchains[l.Key], err = l.preflight(o.nodeModules); err != nil {
+			return err
+		}
+	}
+	if o.selfCheck {
+		return selfCheck(o, selected)
 	}
 
 	runID := o.runID
@@ -219,7 +250,8 @@ func run() error {
 		CortexBin:       cortexBin,
 		PolyglotRepo:    polyglotRepoURL,
 		PolyglotCommit:  polyCommit,
-		Language:        "go",
+		Language:        languageLabel(langs),
+		Toolchains:      toolchains,
 		Host:            host,
 		OS:              runtime.GOOS,
 		Arch:            runtime.GOARCH,
@@ -246,7 +278,7 @@ func run() error {
 
 	rows := make([]Row, 0, len(selected))
 	for i, ex := range selected {
-		fmt.Printf("\n[%d/%d] %s\n", i+1, len(selected), ex.Name)
+		fmt.Printf("\n[%d/%d] %s\n", i+1, len(selected), ex.ID())
 		row := runExercise(o, ex, runDir, benchHome, cortexBin)
 		if err := sink.Append(row); err != nil {
 			return err
@@ -276,14 +308,17 @@ func run() error {
 // the first harness hiccup produces no data at all.
 func runExercise(o *options, ex Exercise, runDir, benchHome, cortexBin string) Row {
 	start := time.Now()
-	work := filepath.Join(runDir, "work", ex.Name)
+	work := filepath.Join(runDir, "work", filepath.FromSlash(ex.ID()))
+	transcript := filepath.Join(runDir, "transcripts", filepath.FromSlash(ex.ID()))
 	row := Row{
-		Exercise:       ex.Name,
+		Exercise:       ex.ID(),
+		Lang:           ex.Lang.Key,
+		FreePass:       ex.FreePass(),
 		WorkDir:        work,
-		TranscriptPath: filepath.Join(runDir, "transcripts", ex.Name+".jsonl"),
+		TranscriptPath: transcript + ".jsonl",
 	}
 
-	before, err := PrepareWorkdir(ex, work)
+	before, err := PrepareWorkdir(ex, work, o.nodeModules)
 	if err != nil {
 		return harnessFailure(row, start, err)
 	}
@@ -307,7 +342,7 @@ func runExercise(o *options, ex Exercise, runDir, benchHome, cortexBin string) R
 	row.WallMs = turn.wall.Milliseconds()
 	row.SessionID = turn.sessionID
 	row.Error = turn.errText
-	writeFileBestEffort(filepath.Join(runDir, "transcripts", ex.Name+".log"), turn.output)
+	writeFileBestEffort(transcript+".log", turn.output)
 
 	// Copy the session transcript out of the workdir so the row's reference
 	// survives even if the work tree is later cleaned. With no session there
@@ -335,9 +370,13 @@ func runExercise(o *options, ex Exercise, runDir, benchHome, cortexBin string) R
 		row.FilesChanged = CountChanged(before, after)
 	}
 
+	if row.TestFilesChanged, err = RestoreFiles(ex, work); err != nil {
+		return harnessFailure(row, start, err)
+	}
 	verifyStart := time.Now()
-	pass := goTestPasses(work, o.testTimeout)
+	pass := ex.Lang.testsPass(work, o.testTimeout)
 	row.VerifyMs = time.Since(verifyStart).Milliseconds()
+	ex.Lang.clean(work)
 
 	row.Pass = pass && !turn.timedOut && !turn.errored
 	row.FailureClass = Classify(Signals{
@@ -549,16 +588,13 @@ func writeDecideHomeConfig(path string, o *options) error {
 	return nil
 }
 
-// goTestPasses is the verdict: `go test ./...` in the exercise workdir.
-func goTestPasses(work string, timeout time.Duration) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "test", "./...")
-	cmd.Dir = work
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOWORK=off", "GOPROXY=off")
-	out, err := cmd.CombinedOutput()
-	writeFileBestEffort(filepath.Join(work, "go-test.out"), out)
-	return err == nil
+// languageLabel is run.json's language field: "go", or "cpp,python".
+func languageLabel(langs []*language) string {
+	keys := make([]string, len(langs))
+	for i, l := range langs {
+		keys[i] = l.Key
+	}
+	return strings.Join(keys, ",")
 }
 
 // latestSessionID returns the newest session transcript's id in dir, or "".
@@ -615,7 +651,7 @@ func authLabel(o *options) string {
 func exerciseNames(exs []Exercise) []string {
 	out := make([]string, len(exs))
 	for i, e := range exs {
-		out[i] = e.Name
+		out[i] = e.ID()
 	}
 	return out
 }

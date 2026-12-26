@@ -20,10 +20,11 @@ func newCorpus(t *testing.T, names ...string) string {
 			filepath.Join(".docs", "instructions.append.md"): "# Implementation\n\nfunc Solve()\n",
 			filepath.Join(".meta", "config.json"): `{"files":{"solution":["` + name + `.go"],` +
 				`"test":["` + name + `_test.go"],"example":[".meta/example.go"]}}`,
-			filepath.Join(".meta", "example.go"): "package " + name + "\n\n// THE ANSWER\n",
-			name + ".go":                         "package " + name + "\n\nfunc Solve() {}\n",
-			name + "_test.go":                    "package " + name + "\n",
-			"go.mod":                             "module " + name + "\n\ngo 1.18\n",
+			filepath.Join(".meta", "example.go"):               "package " + name + "\n\n// THE ANSWER\n",
+			filepath.Join(".approaches", "loop", "content.md"): "// THE ANSWER, explained\n",
+			name + ".go":      "package " + name + "\n\nfunc Solve() {}\n",
+			name + "_test.go": "package " + name + "\n",
+			"go.mod":          "module " + name + "\n\ngo 1.18\n",
 		}
 		for rel, body := range files {
 			p := filepath.Join(dir, rel)
@@ -40,7 +41,7 @@ func newCorpus(t *testing.T, names ...string) string {
 
 func TestDiscoverExercises(t *testing.T) {
 	root := newCorpus(t, "wordy", "matrix", "alphametics")
-	got, err := DiscoverExercises(root)
+	got, err := DiscoverExercises(root, languages["go"])
 	if err != nil {
 		t.Fatalf("DiscoverExercises: %v", err)
 	}
@@ -62,13 +63,13 @@ func TestDiscoverExercises(t *testing.T) {
 }
 
 func TestDiscoverExercisesMissingRoot(t *testing.T) {
-	if _, err := DiscoverExercises(t.TempDir()); err == nil {
+	if _, err := DiscoverExercises(t.TempDir(), languages["go"]); err == nil {
 		t.Error("DiscoverExercises on a checkout with no go/exercises/practice = nil error, want an error")
 	}
 }
 
 func TestSelectExercises(t *testing.T) {
-	all, err := DiscoverExercises(newCorpus(t, "wordy", "matrix", "alphametics"))
+	all, err := DiscoverExercises(newCorpus(t, "wordy", "matrix", "alphametics"), languages["go"])
 	if err != nil {
 		t.Fatalf("DiscoverExercises: %v", err)
 	}
@@ -89,7 +90,7 @@ func TestSelectExercises(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := SelectExercises(all, tt.names, tt.only)
+			got, err := SelectExercises([][]Exercise{all}, tt.names, tt.only)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("SelectExercises = nil error, want an error")
@@ -110,17 +111,17 @@ func TestSelectExercises(t *testing.T) {
 // test: .meta/ holds example.go, the answer. If it ever reaches the agent's
 // workspace the score measures copying, not coding.
 func TestPrepareWorkdirExcludesReferenceSolution(t *testing.T) {
-	all, err := DiscoverExercises(newCorpus(t, "wordy"))
+	all, err := DiscoverExercises(newCorpus(t, "wordy"), languages["go"])
 	if err != nil {
 		t.Fatalf("DiscoverExercises: %v", err)
 	}
 	work := filepath.Join(t.TempDir(), "work")
-	before, err := PrepareWorkdir(all[0], work)
+	before, err := PrepareWorkdir(all[0], work, "")
 	if err != nil {
 		t.Fatalf("PrepareWorkdir: %v", err)
 	}
 
-	for _, banned := range []string{".meta", ".docs"} {
+	for _, banned := range []string{".meta", ".docs", ".approaches"} {
 		if _, err := os.Stat(filepath.Join(work, banned)); !os.IsNotExist(err) {
 			t.Errorf("%s/ was staged into the agent's workspace; it must be excluded", banned)
 		}
@@ -136,13 +137,13 @@ func TestPrepareWorkdirExcludesReferenceSolution(t *testing.T) {
 }
 
 func TestCountChanged(t *testing.T) {
-	all, err := DiscoverExercises(newCorpus(t, "wordy"))
+	all, err := DiscoverExercises(newCorpus(t, "wordy"), languages["go"])
 	if err != nil {
 		t.Fatalf("DiscoverExercises: %v", err)
 	}
 	ex := all[0]
 	work := filepath.Join(t.TempDir(), "work")
-	before, err := PrepareWorkdir(ex, work)
+	before, err := PrepareWorkdir(ex, work, "")
 	if err != nil {
 		t.Fatalf("PrepareWorkdir: %v", err)
 	}
@@ -204,7 +205,7 @@ func TestCountChanged(t *testing.T) {
 }
 
 func TestBuildPrompt(t *testing.T) {
-	all, err := DiscoverExercises(newCorpus(t, "wordy"))
+	all, err := DiscoverExercises(newCorpus(t, "wordy"), languages["go"])
 	if err != nil {
 		t.Fatalf("DiscoverExercises: %v", err)
 	}
