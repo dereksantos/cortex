@@ -253,6 +253,11 @@ func (b bootstrapRun) run() (ResolvedBackend, bootstrapOutcome) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		if b.Interactive && b.Picker != nil {
+			// The picker opens right away and tries the model beside the list.
+			det = surveyServers(ctx, b.Client, b.Specs, b.Tier)
+			return
+		}
 		det = detectLocal(ctx, b.Client, b.Specs, b.Tier, b.Out)
 	}()
 	if !b.Interactive {

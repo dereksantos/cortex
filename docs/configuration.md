@@ -314,10 +314,12 @@ then a plain OpenAI `/v1/models` (vLLM is told apart by `owned_by`, and its
 error means the server needs an API key: it gets a hint naming its endpoint,
 never a seat. A bare `403` (macOS AirPlay Receiver holds `:5000`) is ignored.
 
-**Trying it.** Before a server is offered, `cortex` sends one chat request
-for one token (`trying <model> on <server>…`). It can take a while, since it
-may load the model. A server whose test request fails gets a hint and the
-next candidate is tried.
+**Trying it.** Before a model is used, `cortex` sends it one chat request for
+one token. It can take a while, since it may load the model. In the picker the
+request for the recommended model runs beside the list (`testing… 3s`, then
+`ok` or `failed`), so the list opens right away; picking that model early waits
+for the same request, and leaving the picker cancels it. Without the picker, a
+server whose test request fails gets a hint and the next candidate is tried.
 
 **The picker.** On an interactive terminal (and unless `NO_COLOR` or
 `CORTEX_LOOP_RENDER=0` is set) every server found opens in one full-screen
