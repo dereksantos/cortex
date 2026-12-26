@@ -38,6 +38,8 @@ type smokeResult struct {
 	OK   bool
 	Took time.Duration
 	Err  string
+	// cause is the whole error behind Err, for the line printed after a pick.
+	cause error
 }
 
 func smokeKey(root, model string) string { return root + " " + model }
@@ -56,9 +58,12 @@ type serverRow struct {
 	hosted bool // the OpenRouter row (a key is already set up)
 	look   bool // the "look on my other hosts" row
 
-	host, where, name, ctx, size, status string
-	statusRole                           style.Role
-	group                                int // rows of one server share it
+	host, where, name, ctx, size string
+	// status is the fixed part of the last column; Lines adds the row's test
+	// (testKey, "" for none) in front of tail as it stands at that moment.
+	status, tail, testKey string
+	statusRole            style.Role
+	group                 int // rows of one server share it
 }
 
 // serverPicker is the inspector view.
@@ -68,6 +73,7 @@ type serverPicker struct {
 	filter   string
 	cursor   int
 	accepted bool
+	tests    *modelTests
 }
 
 // newServerPicker lays out det: the recommended option first (so Enter alone
@@ -135,8 +141,9 @@ func newServerPicker(det localDetection, tier ModelSuggestion, hosted *ResolvedB
 			if m.ParamsB > 0 {
 				r.size = strings.TrimSuffix(fmt.Sprintf("%.1f", m.ParamsB), ".0") + "B"
 			}
-			var st []string
+			var st, tail []string
 			r.statusRole = style.Dim
+			r.testKey = smokeKey(s.Spec.Root, m.ID)
 			if i == rec && j == 0 {
 				if hosted == nil {
 					st = append(st, "recommended")
@@ -145,24 +152,13 @@ func newServerPicker(det localDetection, tier ModelSuggestion, hosted *ResolvedB
 				}
 				r.statusRole = style.Accent
 			}
-			if res, ok := det.Tested[smokeKey(s.Spec.Root, m.ID)]; ok {
-				if res.OK {
-					st = append(st, fmt.Sprintf("ok %.1fs", res.Took.Seconds()))
-					if r.statusRole == style.Dim {
-						r.statusRole = style.OK
-					}
-				} else {
-					st = append(st, "failed: "+res.Err)
-					r.statusRole = style.Err
-				}
-			}
 			if m.Loaded {
-				st = append(st, "loaded")
+				tail = append(tail, "loaded")
 			}
 			if s.Spec.Remote {
-				st = append(st, "remote")
+				tail = append(tail, "remote")
 			}
-			r.status = strings.Join(st, " · ")
+			r.status, r.tail = strings.Join(st, " · "), strings.Join(tail, " · ")
 			rows = append(rows, r)
 		}
 	}
@@ -182,7 +178,34 @@ func newServerPicker(det localDetection, tier ModelSuggestion, hosted *ResolvedB
 	}
 	title := fmt.Sprintf("model servers · %d checked in %.1fs · enter uses a model or adds a key · %s · remote servers get your prompts and code",
 		det.Checked, det.Took.Seconds(), esc)
-	return &serverPicker{title: title, rows: rows}
+	return &serverPicker{title: title, rows: rows, tests: newModelTests(det.Tested)}
+}
+
+// liveStatus is a row's status column right now: its test may still be running.
+func (p *serverPicker) liveStatus(r serverRow) (string, style.Role) {
+	role, test := r.statusRole, ""
+	if r.testKey != "" {
+		res, running, known := p.tests.status(r.testKey)
+		switch {
+		case !known:
+		case running > 0:
+			test = fmt.Sprintf("testing… %ds", int(running.Seconds()))
+		case res.OK:
+			test = fmt.Sprintf("ok %.1fs", res.Took.Seconds())
+			if role == style.Dim {
+				role = style.OK
+			}
+		default:
+			test, role = "failed: "+res.Err, style.Err
+		}
+	}
+	var parts []string
+	for _, s := range []string{r.status, test, r.tail} {
+		if s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, " · "), role
 }
 
 // hostColumn is "this machine" or the host's name with where it came from.
@@ -270,7 +293,7 @@ func (p *serverPicker) match() []serverRow {
 	needle := strings.ToLower(p.filter)
 	var out []serverRow
 	for _, r := range p.rows {
-		hay := strings.ToLower(r.host + " " + r.where + " " + r.model.ID + " " + r.name + " " + r.status)
+		hay := strings.ToLower(r.host + " " + r.where + " " + r.model.ID + " " + r.name + " " + r.status + " " + r.tail)
 		if strings.Contains(hay, needle) {
 			out = append(out, r)
 		}
@@ -306,7 +329,8 @@ func (p *serverPicker) Lines(width int) []string {
 		}
 		plain := mark + pad(host, wHost) + "  " + pad(where, wWhere) + "  " + pad(r.name, wName) + "  " +
 			lpad(r.ctx, wCtx) + "  " + lpad(r.size, wSize) + "  "
-		line := plain + r.status
+		status, statusRole := p.liveStatus(r)
+		line := plain + status
 		if width > 0 && style.Width(line) > width {
 			line = style.Clip(line, width)
 		}
@@ -316,7 +340,7 @@ func (p *serverPicker) Lines(width int) []string {
 			// Paint the host and the status by role; clip first so the
 			// escape codes never get cut.
 			line = mark + style.Paint(pad(host, wHost), style.Accent) + strings.TrimPrefix(plain, mark+pad(host, wHost)) +
-				style.Paint(strings.TrimPrefix(line, plain), r.statusRole)
+				style.Paint(strings.TrimPrefix(line, plain), statusRole)
 		}
 		out = append(out, line)
 	}
@@ -353,14 +377,18 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // first (unless it already passed); a failure is printed and the picker
 // reopens with the row marked.
 func (s localServerStage) pickInteractively() (o localOffer, useHosted, ok bool) {
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel() // a test nobody is waiting for any more stops here
 	det := s.Detection
-	if det.Tested == nil {
-		det.Tested = map[string]smokeResult{}
-	}
 	det.Servers = append([]localServer(nil), det.Servers...)
+	tests := newModelTests(det.Tested)
+	if o := det.Offer; o != nil {
+		offer := *o
+		tests.start(smokeKey(offer.Spec.Root, offer.BaseModel), func() error { return smokeOffer(ctx, s.Client, offer) })
+	}
 	for {
 		v := newServerPicker(det, s.Tier, s.Hosted, s.OtherSpecs != nil)
+		v.tests = tests
 		if err := s.Picker(v); err != nil || !v.Accepted() {
 			if s.Hosted == nil && len(det.Servers) > 0 {
 				fmt.Fprintln(s.Out, "Skipped the model servers found.")
@@ -419,21 +447,22 @@ func (s localServerStage) pickInteractively() (o localOffer, useHosted, ok bool)
 		offer, usable := offerFor(ctx, client, one, s.Tier)
 		k := smokeKey(srv.Spec.Root, row.model.ID)
 		if !usable {
-			det.Tested[k] = smokeResult{Err: "can't call tools"}
+			tests.set(k, smokeResult{Err: "can't call tools"})
 			fmt.Fprintf(s.Out, "%s on %s can't be used: Cortex needs a chat model that can call tools.\n", row.model.ID, srv.Spec.where())
 			continue
 		}
 		o = offer
 		o.Key = srv.Key
-		if res, done := det.Tested[k]; !done || !res.OK {
+		if res, _, _ := tests.status(k); !res.OK {
+			// Not passed yet: wait for the test that is running, or start one.
 			fmt.Fprintf(s.Out, "cortex: trying %s on %s…\n", o.BaseModel, o.Spec.where())
-			start := time.Now()
-			if err := smokeOffer(ctx, client, o); err != nil {
-				det.Tested[k] = smokeResult{Err: shortErr(err)}
-				fmt.Fprintf(s.Out, "cortex: %s on %s failed its test request: %v\n", o.BaseModel, o.Spec.where(), err)
+			pick := o
+			t := tests.start(k, func() error { return smokeOffer(ctx, client, pick) })
+			<-t.done
+			if !t.res.OK {
+				fmt.Fprintf(s.Out, "cortex: %s on %s failed its test request: %v\n", o.BaseModel, o.Spec.where(), t.res.cause)
 				continue
 			}
-			det.Tested[k] = smokeResult{OK: true, Took: time.Since(start)}
 		}
 		if o.Spec.Remote {
 			fmt.Fprintf(s.Out, "cortex: using %s at %s; your prompts and code will be sent to it.\n", o.Spec.where(), o.Spec.Root)
