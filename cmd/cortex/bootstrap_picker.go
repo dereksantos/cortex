@@ -382,9 +382,12 @@ func (s localServerStage) pickInteractively() (o localOffer, useHosted, ok bool)
 	det := s.Detection
 	det.Servers = append([]localServer(nil), det.Servers...)
 	tests := newModelTests(det.Tested)
+	// Read once here: a cancelled test may still be winding down after this
+	// returns, and must not touch the package variable then.
+	smoke := smokeOffer
 	if o := det.Offer; o != nil {
 		offer := *o
-		tests.start(smokeKey(offer.Spec.Root, offer.BaseModel), func() error { return smokeOffer(ctx, s.Client, offer) })
+		tests.start(smokeKey(offer.Spec.Root, offer.BaseModel), func() error { return smoke(ctx, s.Client, offer) })
 	}
 	for {
 		v := newServerPicker(det, s.Tier, s.Hosted, s.OtherSpecs != nil)
@@ -457,7 +460,7 @@ func (s localServerStage) pickInteractively() (o localOffer, useHosted, ok bool)
 			// Not passed yet: wait for the test that is running, or start one.
 			fmt.Fprintf(s.Out, "cortex: trying %s on %s…\n", o.BaseModel, o.Spec.where())
 			pick := o
-			t := tests.start(k, func() error { return smokeOffer(ctx, client, pick) })
+			t := tests.start(k, func() error { return smoke(ctx, client, pick) })
 			<-t.done
 			if !t.res.OK {
 				fmt.Fprintf(s.Out, "cortex: %s on %s failed its test request: %v\n", o.BaseModel, o.Spec.where(), t.res.cause)
