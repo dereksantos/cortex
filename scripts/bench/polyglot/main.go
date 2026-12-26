@@ -280,7 +280,10 @@ func run() error {
 
 	probe := newBackendProbe(o)
 	if err := probe.answer(context.Background()); err != nil {
-		return fmt.Errorf("%s at %s doesn't answer, so nothing was run: %w", o.model, o.endpoint, err)
+		fmt.Printf("%s doesn't answer yet, waiting up to %s: %v\n", o.model, o.backendWait, err)
+		if err := probe.wait(o.backendWait, probeEvery); err != nil {
+			return fmt.Errorf("%s at %s doesn't answer, so nothing was run: %w", o.model, o.endpoint, err)
+		}
 	}
 	var down error
 	rows := make([]Row, 0, len(selected))
