@@ -22,7 +22,10 @@ type Row struct {
 	Exercise string `json:"exercise"`
 	Lang     string `json:"lang"`
 	// FreePass marks an exercise whose untouched stub already passes.
-	FreePass       bool   `json:"free_pass,omitempty"`
+	FreePass bool `json:"free_pass,omitempty"`
+	// Attempts is how often the exercise was started; above 1, the model server
+	// failed the earlier ones.
+	Attempts       int    `json:"attempts,omitempty"`
 	Pass           bool   `json:"pass"`
 	ToolCalls      int    `json:"tool_calls"`
 	TokensIn       int    `json:"tokens_in"`
@@ -136,8 +139,9 @@ func WriteRunMeta(path string, m RunMeta) error {
 
 // Summary is the end-of-run report computed from the rows.
 type Summary struct {
-	Total       int
+	Total       int // exercises scored
 	Passed      int
+	Unscored    int // the model server failed them every time
 	ClassCounts map[string]int
 
 	// Token stats cover only the rows that reported accounting. A turn cut
@@ -160,6 +164,11 @@ func Summarize(rows []Row) Summary {
 	var in, out []int
 	wall := make([]int64, 0, len(rows))
 	for _, r := range rows {
+		if r.FailureClass == ClassEnv {
+			s.Unscored++
+			s.Total--
+			continue
+		}
 		if r.Pass {
 			s.Passed++
 		} else {
@@ -238,6 +247,9 @@ func PrintSummary(w io.Writer, m RunMeta, rows []Row) {
 
 	fmt.Fprintf(w, "%s\n", strings.Repeat("-", 68))
 	fmt.Fprintf(w, "pass@1        %d/%d (%.1f%%)\n", s.Passed, s.Total, s.PassRate()*100)
+	if s.Unscored > 0 {
+		fmt.Fprintf(w, "  %d not scored: the model server failed them\n", s.Unscored)
+	}
 	real := slices.DeleteFunc(slices.Clone(rows), func(r Row) bool { return r.FreePass })
 	if free := len(rows) - len(real); free > 0 {
 		one := Summarize(real)
