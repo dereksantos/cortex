@@ -57,6 +57,7 @@ type options struct {
 	lang        string
 	nodeModules string
 	selfCheck   bool
+	backendWait time.Duration
 	only        int
 	model       string
 	studyModel  string
@@ -96,6 +97,7 @@ func parseFlags() *options {
 	flag.IntVar(&o.only, "only", 0, "run only the first N exercises of each language in name order (0 = all)")
 	flag.StringVar(&o.lang, "lang", "go", "languages to run: "+strings.Join(languageKeys(), ", ")+", a comma list, or all")
 	flag.StringVar(&o.nodeModules, "node-modules", "", "node_modules directory holding the JavaScript exercises' test packages")
+	flag.DurationVar(&o.backendWait, "backend-wait", 20*time.Minute, "how long to wait for the model server to come back before stopping the run")
 	flag.BoolVar(&o.selfCheck, "self-check", false, "no model: check that every reference solution passes and every untouched stub fails, then exit")
 	flag.StringVar(&o.model, "model", defaultModel, "model id for the `code` role")
 	flag.StringVar(&o.studyModel, "study-model", defaultStudyModel, "model id for the `study` role")
@@ -276,10 +278,21 @@ func run() error {
 	fmt.Printf("run %s | %d exercise(s) | model %s @ %s | polyglot %s\n",
 		runID, len(selected), o.model, o.endpoint, shortSHA(polyCommit))
 
+	probe := newBackendProbe(o)
+	if err := probe.answer(context.Background()); err != nil {
+		fmt.Printf("%s doesn't answer yet, waiting up to %s: %v\n", o.model, o.backendWait, err)
+		if err := probe.wait(o.backendWait, probeEvery); err != nil {
+			return fmt.Errorf("%s at %s doesn't answer, so nothing was run: %w", o.model, o.endpoint, err)
+		}
+	}
+	var down error
 	rows := make([]Row, 0, len(selected))
 	for i, ex := range selected {
 		fmt.Printf("\n[%d/%d] %s\n", i+1, len(selected), ex.ID())
-		row := runExercise(o, ex, runDir, benchHome, cortexBin)
+		var row Row
+		row, down = runWithRetries(ex,
+			func(n int) Row { return runExercise(o, ex, runDir, benchHome, cortexBin, n) },
+			func() error { return probe.wait(o.backendWait, probeEvery) })
 		if err := sink.Append(row); err != nil {
 			return err
 		}
@@ -287,6 +300,9 @@ func run() error {
 		fmt.Printf("  -> %s%s (%d tools, %d files changed, %.1fs)\n",
 			verdictWord(row.Pass), classSuffix(row.FailureClass),
 			row.ToolCalls, row.FilesChanged, float64(row.WallMs)/1000)
+		if down != nil {
+			break
+		}
 	}
 
 	meta.EndedAt = time.Now().UTC().Format(time.RFC3339)
@@ -295,18 +311,22 @@ func run() error {
 	}
 	PrintSummary(os.Stdout, meta, rows)
 	finished = true
-	if _, err := store.Finish(""); err != nil {
+	note := ""
+	if down != nil {
+		note = fmt.Sprintf("stopped after %d of %d exercises: the model server went away", len(rows), len(selected))
+	}
+	if _, err := store.Finish(note); err != nil {
 		return fmt.Errorf("failed to record the run in the benchmark index: %w", err)
 	}
 	fmt.Printf("recorded: %s\n", runDir)
 	benchstore.SyncBestEffort(os.Stdout)
-	return nil
+	return down
 }
 
 // runExercise executes one exercise end to end. It never returns an error:
 // every failure mode is a classified row, because a benchmark that aborts on
 // the first harness hiccup produces no data at all.
-func runExercise(o *options, ex Exercise, runDir, benchHome, cortexBin string) Row {
+func runExercise(o *options, ex Exercise, runDir, benchHome, cortexBin string, attempt int) Row {
 	start := time.Now()
 	work := filepath.Join(runDir, "work", filepath.FromSlash(ex.ID()))
 	transcript := filepath.Join(runDir, "transcripts", filepath.FromSlash(ex.ID()))
@@ -318,6 +338,12 @@ func runExercise(o *options, ex Exercise, runDir, benchHome, cortexBin string) R
 		TranscriptPath: transcript + ".jsonl",
 	}
 
+	if attempt > 1 {
+		// A clean start: nothing the interrupted attempt wrote may help this one.
+		if err := os.RemoveAll(work); err != nil {
+			return harnessFailure(row, start, fmt.Errorf("failed to clear the last attempt: %w", err))
+		}
+	}
 	before, err := PrepareWorkdir(ex, work, o.nodeModules)
 	if err != nil {
 		return harnessFailure(row, start, err)
@@ -363,6 +389,12 @@ func runExercise(o *options, ex Exercise, runDir, benchHome, cortexBin string) R
 		row.TokensIn = m.TokensIn
 		row.TokensOut = m.TokensOut
 		row.AgentTurns = m.AgentTurns
+	}
+
+	if fault := serverFault(contextDir, turn.errText); fault != "" {
+		ex.Lang.clean(work)
+		row.Error, row.FailureClass = fault, ClassEnv
+		return row
 	}
 
 	after, err := HashSolutionFiles(ex, work)
