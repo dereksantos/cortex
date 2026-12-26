@@ -78,6 +78,7 @@ Flags (`--list` prints the corpus and exits):
 | `--key-env` / `--key-service` | — | where a remote backend's API key lives (env var / keychain service). Only the *name* is written to the workspace config and `run.json` — never the key |
 | `--timeout` | `10m` | per-exercise budget for the cortex turn |
 | `--test-timeout` | `2m` | per-exercise budget for the test command |
+| `--backend-wait` | `20m` | how long to wait for the model server to come back before stopping |
 | `--run-id` | UTC timestamp | run directory name |
 
 ## What one exercise run does
@@ -149,6 +150,7 @@ ended, not by what it managed to write first.
 | Class | Meaning |
 |---|---|
 | `timeout` | the turn hit `--timeout` and was killed |
+| `env_error` | the model server failed every attempt; not scored |
 | `error` | the turn exited non-zero, reported an error, or the harness could not stage it |
 | `chat_mode` | zero tool calls — the model answered in prose, touching nothing |
 | `early_finalize` | tool calls, but zero net change to the solution files |
@@ -166,6 +168,16 @@ failed" and "never tried" sub-cases stay separable in analysis.
 
 A timed-out attempt is recorded as `pass: false` even if the tests happen to
 pass afterwards: the run was not bounded, so the result is not comparable.
+
+## When the model server goes away
+
+A run takes hours, so the server may restart or be swapped out during it. The
+runner checks that the model answers before starting. If a server failure touches
+an exercise, even one cortex recovered from, that attempt is thrown away and the
+exercise starts over once the model answers, up to three times (`attempts` on the
+row). If it still can't finish, the row is `env_error`: an error in the store,
+left out of the pass rate. If the model stays away for `--backend-wait`, the run
+stops and keeps what it has.
 
 ## Pinning
 

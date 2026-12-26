@@ -25,6 +25,9 @@ const (
 	ClassEarlyFinalize = "early_finalize"
 	ClassTimeout       = "timeout"
 	ClassError         = "error"
+	// ClassEnv: the model server failed the attempt. Not the agent's doing, so
+	// it is an error in the store, never a failed exercise.
+	ClassEnv = "env_error"
 )
 
 // Signals is the deterministic evidence Classify decides on.
