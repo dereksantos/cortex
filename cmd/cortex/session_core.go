@@ -526,7 +526,8 @@ func (cs *CortexSession) SetModel(model string) {
 	// OpenRouter model this session's listing knows, then the id's
 	// capability tags, then false — unknown means the gate refuses images,
 	// never drops them silently.
-	cs.Request.Vision = visionForModel(cs.Config, cs.catalog, model)
+	// Off OpenRouter the server itself is asked (vision_probe.go).
+	cs.Request.Vision = cs.visionFor(model)
 	cs.Window = window
 }
 
@@ -650,6 +651,7 @@ func NewCortexSession() *CortexSession {
 	// name heuristic here — LAST, so the heuristic can never mask a verdict
 	// the catalog stated for these bindings.
 	applyHeuristicVision(cfg, &code, &study)
+	applyServerVision(context.Background(), httpClient, cfg, fleet, &code)
 
 	warnSharedSwapGroup(os.Stderr, cfg, fleet, code, study)
 

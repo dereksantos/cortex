@@ -178,7 +178,7 @@ func attachImage(deps ToolDeps, displayRef, fsPath string, data []byte, loadErr 
 	}
 	if gate, ok := deps.(ImageGate); ok && !gate.ImageInputEnabled() {
 		att.Refused = true
-		att.Reason = fmt.Sprintf("%s is %s — an image file; the bound model does not accept image input, so it was not attached — set models.code.vision to true or route the turn to a vision-capable model.",
+		att.Reason = fmt.Sprintf("%s is %s — an image file; the bound model does not accept image input as served, so it was not attached — switch to a vision-capable model, start the server with image support, or set models.code.vision to true if it already has it.",
 			ref, mediaType)
 		return att
 	}
