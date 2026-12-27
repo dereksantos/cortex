@@ -221,22 +221,55 @@ func TestStartupSkillFactsShadowed(t *testing.T) {
 // This test uses a fake LLM provider (the same pattern as greeting_test.go
 // and other cmd/cortex tests) to avoid a real network call.
 func TestProjectSummaryOneShot(t *testing.T) {
-	// Case 1: model available → summary is non-empty.
+	on := true
+	// Case 1: opted in, model available → summary is non-empty.
 	{
 		cs := newTestCortexSessionWithFakeLLM(t, "A test project for the cortex agent.")
+		cs.Config = &Config{Repl: ReplConfig{ProjectSummary: &on}}
 		f := cs.startupSkillFacts()
 		if f.ProjectSummary == "" {
 			t.Errorf("with a fake LLM, ProjectSummary should be non-empty; got empty")
 		}
 	}
-	// Case 2: no model → summary is empty (graceful degradation).
+	// Case 2: opted in, no model → summary is empty (graceful degradation).
 	{
 		cs := newTestCortexSession(t, t.TempDir())
+		cs.Config = &Config{Repl: ReplConfig{ProjectSummary: &on}}
 		cs.userHomeOverride = filepath.Join(t.TempDir(), "home")
 		f := cs.startupSkillFacts()
 		if f.ProjectSummary != "" {
 			t.Errorf("with no LLM backend, ProjectSummary should be empty; got %q", f.ProjectSummary)
 		}
+	}
+}
+
+// TestProjectSummaryIsOptIn pins that startup runs no summary turn unless
+// repl.project_summary is true, and that the skill list shows either way.
+func TestProjectSummaryIsOptIn(t *testing.T) {
+	on, off := true, false
+	tests := []struct {
+		name          string
+		user, project *bool
+		want          bool
+	}{
+		{"unset", nil, nil, false},
+		{"user on", &on, nil, true},
+		{"user off", &off, nil, false},
+		{"project off overrides user on", &on, &off, false},
+		{"project on overrides user off", &off, &on, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cs := newTestCortexSessionWithFakeLLM(t, "summary")
+			cs.Config = &Config{Repl: mergeRepl(ReplConfig{ProjectSummary: tt.user}, ReplConfig{ProjectSummary: tt.project})}
+			f := cs.startupSkillFacts()
+			if got := f.ProjectSummary != ""; got != tt.want {
+				t.Errorf("summary shown = %v, want %v", got, tt.want)
+			}
+			if len(f.Skills) == 0 {
+				t.Errorf("skill list must not depend on the summary setting")
+			}
+		})
 	}
 }
 

@@ -77,7 +77,8 @@ func skillTierForPath(path, projectRoot, userHome string) skillTier {
 }
 
 // startupSkillFacts gathers the skill list and one-shot project summary for
-// the startup banner. The skill list is ordered by precedence tier: system
+// the startup banner. The summary is gathered only when
+// repl.project_summary is on. The skill list is ordered by precedence tier: system
 // (built-in) first, then project, then user. Within a tier, the order is
 // the discovery order. The project summary is a one-shot LLM call; when the
 // model is unavailable or the call fails, it is "" and the banner degrades
@@ -130,8 +131,11 @@ func (cs *CortexSession) startupSkillFacts() startupSkillFacts {
 	f.Skills = append(f.Skills, projectSkills...)
 	f.Skills = append(f.Skills, userSkills...)
 
-	// One-shot project summary (graceful degradation on failure).
-	f.ProjectSummary = cs.projectSummaryOneShot()
+	// Project summary: opt-in, since it runs a model turn before the first
+	// prompt (graceful degradation on failure).
+	if cs.Config.projectSummaryEnabled() {
+		f.ProjectSummary = cs.projectSummaryOneShot()
+	}
 
 	return f
 }
@@ -150,7 +154,7 @@ func skillSource(path, projectRoot, userHome string) string {
 	return path
 }
 
-// projectSummaryOneShot makes a single LLM call to produce a short
+// projectSummaryOneShot runs one model turn to produce a short
 // natural-language summary of the project. When the model is unavailable
 // (no backend, call failed, etc.), it returns "" and the banner degrades
 // to the static header line.
@@ -177,9 +181,8 @@ func (cs *CortexSession) projectSummaryOneShot() string {
 		"Example: \"A general coding agent with a two-zone context window, " +
 		"memory tools, subagents, and a durable benchmark store.\""
 
-	// Make the one-shot LLM call. This is a single model round-trip
-	// (no tool loop), reusing the same cs.Turn path that MaybeGreet uses
-	// for its first-run intro.
+	// This is an ordinary turn, the same cs.Turn path MaybeGreet uses: the
+	// model may call tools, and the turn joins the session's history.
 	result, err := cs.Turn(context.Background(), prompt)
 	if err != nil {
 		// Call failed → degrade to no summary.
