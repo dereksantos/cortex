@@ -460,6 +460,9 @@ type CortexSession struct {
 	md      *markdownRenderer
 	mdWidth int
 	live    *lineedit.Anchor
+	// queued holds messages the user submitted while a turn ran, oldest first;
+	// the REPL runs them before it reads the prompt again.
+	queued []string
 
 	phase turnPhase // one-char state light at the far left of Prompt(); see display.go
 

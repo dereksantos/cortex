@@ -249,6 +249,10 @@ var helpLines = []string{
 	"/quit              exit (Ctrl-D and /exit also work)",
 }
 
+// queueHelp follows the commands in /help: the one thing about typing that the
+// screen doesn't show until it is used.
+const queueHelp = "during a turn, enter queues your message to run next; up on an empty line takes it back"
+
 // keyHints is the one-row key reference "?" shows under an empty prompt.
 var keyHints = style.Paint("tab complete · alt-enter newline · ctrl-o last turn · ctrl-r search · esc stop", style.Dim)
 
@@ -283,6 +287,7 @@ func printHelp() {
 	for _, line := range helpLines {
 		fmt.Println("  " + line)
 	}
+	fmt.Println(style.Paint(queueHelp, style.Dim))
 }
 
 // usageLines is the `cortex --help` body: every subcommand main() dispatches
@@ -705,7 +710,12 @@ func main() {
 			fmt.Println()
 		}
 		var input string
-		if editor != nil {
+		if editor != nil && len(session.queued) > 0 {
+			// Messages queued with Enter during the last turn run first, one per
+			// pass, exactly as if typed here — slash commands included.
+			input, session.queued = session.queued[0], session.queued[1:]
+			fmt.Println(session.acceptedLine(input, terminalWidth()))
+		} else if editor != nil {
 			line, err := editor.ReadLineEcho(session.Prompt(), typeAhead)
 			typeAhead = ""
 			if err == io.EOF {
@@ -973,7 +983,7 @@ func main() {
 						prev := session.Request.Model
 						session.SetModel(id)
 						fmt.Println(style.Paint("code model -> "+id, style.Dim))
-						typeAhead = switchFleetModel(session, editor, id, prev)
+						typeAhead += switchFleetModel(session, editor, id, prev)
 					}
 				}
 				continue
@@ -984,7 +994,7 @@ func main() {
 				prev := session.Request.Model
 				session.SetModel(name)
 				fmt.Printf("code model -> %s\n", name)
-				typeAhead = switchFleetModel(session, editor, name, prev)
+				typeAhead += switchFleetModel(session, editor, name, prev)
 			}
 			continue
 		}

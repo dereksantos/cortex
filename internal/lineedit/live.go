@@ -12,7 +12,7 @@ import (
 	"github.com/dereksantos/cortex/internal/style"
 )
 
-// Anchor pins a one-row editable prompt to the bottom of the terminal and keeps
+// Anchor pins an editable prompt to the bottom of the terminal and keeps
 // it there while output streams above it. The line editor runs in a background
 // goroutine, so keystrokes echo live even while the caller's main thread is busy
 // producing output. That output must be funneled through EmitLine (the REPL
@@ -20,21 +20,32 @@ import (
 // pinned row; input and status redraws write straight to the real terminal,
 // which is why Anchor keeps its own out handle rather than touching os.Stdout.
 //
-// Layout is at most two rows: an optional status row ("thinking... 3s") directly
-// above the input row. Both the input (single-row, horizontally scrolled by
-// renderLine) and the status are one terminal row each, so erasing the block is
-// a fixed, wrap-free cursor move.
+// Layout, top to bottom: an optional status row ("thinking... 3s"), a row per
+// queued message, then the input, wrapped over as many rows as it needs. block
+// remembers what is on screen, so erasing it is one cursor move and a clear.
+//
+// Enter queues the input as the next message (see queue); the caller runs the
+// queue once the turn ends.
 type Anchor struct {
 	out     io.Writer
 	src     *readerSource
 	widthFn func() int
-	term    *Terminal // owner, so Stop can clear itself from Terminal.leaseInput
+	// heightFn is the terminal's row count; nil means a conventional 24.
+	heightFn func() int
+	term     *Terminal // owner, so Stop can clear itself from Terminal.leaseInput
 
 	mu     sync.Mutex
 	prompt string
 	buf    *buffer
 	status string // rendered status row; "" hides it
-	rows   int    // rows the pinned block currently occupies on screen (0,1,2)
+	rows   int    // rows the pinned block currently occupies on screen
+	blk    block  // those rows, as drawn
+	// queue holds messages submitted with Enter during the turn, in the order
+	// they will run.
+	queue []string
+	// lastEdit is when the draft last changed, so a confirmation that appears
+	// mid-word doesn't take the next letter as its answer.
+	lastEdit time.Time
 
 	cancel context.CancelFunc // cancels the turn ctx on ESC / Ctrl-C
 
@@ -79,13 +90,17 @@ func (t *Terminal) Anchor(prompt, seed string) (*Anchor, context.Context) {
 		out:     t.out,
 		src:     newReaderSource(t.fd),
 		widthFn: t.width,
-		term:    t,
-		prompt:  prompt,
-		buf:     &buffer{},
-		nowFn:   time.Now,
-		cancel:  cancel,
-		stop:    make(chan struct{}),
-		done:    make(chan struct{}),
+		heightFn: func() int {
+			_, h := t.size()
+			return h
+		},
+		term:   t,
+		prompt: prompt,
+		buf:    &buffer{},
+		nowFn:  time.Now,
+		cancel: cancel,
+		stop:   make(chan struct{}),
+		done:   make(chan struct{}),
 	}
 	if seed != "" {
 		setBuffer(a.buf, seed)
@@ -385,6 +400,24 @@ func (a *Anchor) Stop() string {
 	return a.buf.string()
 }
 
+// SetQueue seeds the messages waiting to run, so ones queued during an earlier
+// turn stay visible and editable during this one.
+func (a *Anchor) SetQueue(msgs []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.queue = append([]string{}, msgs...)
+	a.eraseLocked()
+	a.drawLocked()
+}
+
+// Queued returns the messages waiting to run, oldest first. Call it after Stop,
+// when no more can arrive.
+func (a *Anchor) Queued() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]string{}, a.queue...)
+}
+
 // resetLocked clears the status row's label and stats (and its rendered row)
 // so a fresh anchor never inherits them from a previous turn. Stop calls it as
 // part of the shutdown; tests exercise it directly. Must hold a.mu.
@@ -423,7 +456,10 @@ func (a *Anchor) keyLoop() {
 func (a *Anchor) handleByte(b byte) (interrupt bool) {
 	a.mu.Lock()
 	susp := a.susp
-	confirming := a.confirm != nil
+	// A key that follows the last edit this closely was meant for the draft,
+	// not for a question that appeared under the user's fingers. Ctrl-C always
+	// answers.
+	confirming := a.confirm != nil && (b == 0x03 || a.now().Sub(a.lastEdit) >= typingPause)
 	a.mu.Unlock()
 	if susp != nil {
 		// An inspector is up: this loop stays the fd's only reader and forwards
@@ -467,10 +503,21 @@ func (a *Anchor) handleByte(b byte) (interrupt bool) {
 	return false
 }
 
-// applyEvent edits the buffer for one decoded key and redraws. Submission keys
-// are intentionally inert here: Enter and history navigation belong to the
-// foreground ReadLine that resumes once the turn ends. This loop only echoes
-// the user's in-progress next message.
+// typingPause is how long the draft must sit still before a key can answer a
+// confirmation.
+const typingPause = 500 * time.Millisecond
+
+func (a *Anchor) now() time.Time {
+	if a.nowFn != nil {
+		return a.nowFn()
+	}
+	return time.Now()
+}
+
+// applyEvent edits the buffer for one decoded key and redraws. Enter queues the
+// draft for after the turn; Up on an empty draft takes the newest queued
+// message back for editing. History stays with the foreground ReadLine that
+// resumes once the turn ends.
 func (a *Anchor) applyEvent(ev keyEvent) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -503,9 +550,32 @@ func (a *Anchor) applyEvent(ev keyEvent) {
 		a.buf.killToStart()
 	case keyKillWord:
 		a.buf.killWord()
+	case keyEnter:
+		msg := strings.TrimSpace(a.buf.string())
+		if msg == "" {
+			return
+		}
+		a.queue = append(a.queue, msg)
+		setBuffer(a.buf, "")
+	case keyUp, keyDown:
+		delta := 1
+		if ev.kind == keyUp {
+			delta = -1
+		}
+		promptW, _ := inputWidths(a.prompt, a.widthFn())
+		if a.buf.moveRow(wrapInput(a.buf.runes, promptW, a.widthFn()), delta) {
+			break
+		}
+		n := len(a.queue)
+		if ev.kind == keyDown || n == 0 || len(a.buf.runes) > 0 {
+			return
+		}
+		setBuffer(a.buf, a.queue[n-1])
+		a.queue = a.queue[:n-1]
 	default:
-		return // Enter, Up/Down, PgUp/PgDn, Ctrl-R, unknown — no live change
+		return // PgUp/PgDn, Ctrl-R, unknown — no live change
 	}
+	a.lastEdit = a.now()
 	a.refreshInputLocked()
 }
 
@@ -737,47 +807,66 @@ func (a *Anchor) refreshInputLocked() {
 	a.drawLocked()
 }
 
-// eraseLocked clears the pinned block, leaving the cursor at its top-left. It
-// assumes the cursor is currently parked on the input row (the post-draw
-// invariant), so it steps up over the status row when one is shown.
+// eraseLocked clears the pinned block, leaving the cursor at its top-left.
 func (a *Anchor) eraseLocked() {
-	if a.rows == 0 {
-		return
-	}
-	if a.rows == 2 {
-		io.WriteString(a.out, "\033[1A")
-	}
-	io.WriteString(a.out, "\r\033[J")
+	io.WriteString(a.out, a.blk.erase(a.widthFn()))
 	a.rows = 0
 }
 
-// drawLocked renders the status row (if any) and the input row, parking the
-// cursor on the input row at the edit column, and records how many rows the
-// block now occupies. Inert while an inspector holds the screen (Suspend):
-// every redraw path funnels through here, so one guard covers the tick loop,
-// status updates, and buffer edits alike.
+// maxQueueRows is how many queued messages are listed before the rest are
+// counted.
+const maxQueueRows = 3
+
+// queueLines lists the queued messages, one clipped row each, in at most room
+// rows.
+func queueLines(queue []string, width, room int) []string {
+	room = min(room, maxQueueRows+1)
+	if len(queue) == 0 || room < 1 {
+		return nil
+	}
+	show := len(queue)
+	if show > min(room, maxQueueRows) {
+		show = min(room-1, maxQueueRows)
+	}
+	var lines []string
+	for _, m := range queue[:show] {
+		text := cellText([]rune(strings.Join(strings.Fields(m), " ")))
+		lines = append(lines, dim(truncate("  queued: "+text, width-1)))
+	}
+	if rest := len(queue) - show; rest > 0 {
+		lines = append(lines, dim(truncate(fmt.Sprintf("  %d more queued", rest), width-1)))
+	}
+	return lines
+}
+
+// drawLocked renders the status row (if any), the queued messages, and the
+// input, parking the cursor in the input at the edit column. Inert while an
+// inspector holds the screen (Suspend): every redraw path funnels through here,
+// so one guard covers the tick loop, status updates, and buffer edits alike.
 func (a *Anchor) drawLocked() {
 	if a.susp != nil {
 		return
 	}
-	width := a.widthFn()
-	var b strings.Builder
-	rows := 1
+	width, height := a.widthFn(), 24
+	if a.heightFn != nil {
+		height = a.heightFn()
+	}
 	// A pending confirmation takes the status row, rendered bright (not dimmed)
 	// so the ask stands out from a transient activity label.
 	status := a.status
 	if a.confirm != nil {
 		status = a.confirm.ask
 	}
+	var above []string
 	if status != "" {
-		b.WriteString("\r\033[K")
-		b.WriteString(truncate(status, width))
-		b.WriteString("\r\n")
-		rows = 2
+		above = append(above, truncate(status, width))
 	}
-	b.WriteString(renderLine(a.prompt, a.buf, width, ""))
-	io.WriteString(a.out, b.String())
-	a.rows = rows
+	f := renderInput(a.prompt, a.buf, width, maxInputRows(height), "")
+	above = append(above, queueLines(a.queue, width, height-1-len(above)-len(f.lines))...)
+	f.lines = append(above, f.lines...)
+	f.row += len(above)
+	io.WriteString(a.out, a.blk.draw(f, width))
+	a.rows = len(f.lines)
 }
 
 // pushback is a byteSource that yields one already-read byte before delegating

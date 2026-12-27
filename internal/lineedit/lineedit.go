@@ -268,36 +268,27 @@ func (t *Terminal) readLineWith(prompt, prefill string, src byteSource, accepted
 	if t.completers != nil {
 		completion = NewCompletions()
 	}
-	// rowShown is whether a candidate row sits on the line below the input.
-	rowShown := false
+	// blk is the prompt as it stands on screen. Every redraw erases it whole,
+	// so neither a wrapped row nor the row below the input can outlive the
+	// state that drew it.
+	var blk block
 	redraw := func(row string) {
-		// The candidate row renders below the input row as a plain-text row
-		// (no popup box), with the cursor kept on the input row. Every redraw
-		// first clears from the input row down (\033[J) when a row is showing,
-		// so the row never outlives the state that drew it — before, the next
-		// keystroke repainted the input over the row line and left a stale
-		// copy of the line above it.
-		lead := ""
-		if rowShown {
-			lead = "\r\033[J"
-			rowShown = false
-		}
-		if row != "" {
-			// Make room first: a newline at the bottom of the screen scrolls,
-			// and the cursor comes back up with the content.
-			lead += "\n\033[1A"
-		}
 		ghost := ""
 		if row == "" {
 			ghost = t.ghostHint(buf)
 		}
-		io.WriteString(t.out, lead+renderLine(prompt, buf, t.width(), ghost))
+		width, height := t.size()
+		f := renderInput(prompt, buf, width, maxInputRows(height), ghost)
 		if row != "" {
-			// Save the cursor (parked at the edit column), draw the row on the
-			// line below, and restore it.
-			io.WriteString(t.out, "\0337\r\n\033[K"+truncate(row, t.width())+"\0338")
-			rowShown = true
+			// Candidates and key hints sit on the row below the input.
+			f.lines = append(f.lines, truncate(row, width))
 		}
+		io.WriteString(t.out, blk.erase(width)+blk.draw(f, width))
+	}
+	// spans is the input as wrapped now, for moving between its rows.
+	spans := func() []rowSpan {
+		promptW, _ := inputWidths(prompt, t.width())
+		return wrapInput(buf.runes, promptW, t.width())
 	}
 	redraw("")
 
@@ -316,14 +307,12 @@ func (t *Terminal) readLineWith(prompt, prefill string, src byteSource, accepted
 		}
 		switch ev.kind {
 		case keyEnter:
-			if rowShown {
-				redraw("") // clear the candidate row before the line is left behind
-			}
+			redraw("") // clear a candidate row before the line is left behind
 			line := buf.string()
 			if accepted != nil {
-				io.WriteString(t.out, "\r\033[K"+accepted(line, t.width()))
+				io.WriteString(t.out, blk.erase(t.width())+"\r\033[K"+accepted(line, t.width()))
 			}
-			io.WriteString(t.out, "\r\n")
+			io.WriteString(t.out, blk.leave()+"\r\n")
 			return line, nil // caller decides what to record (AddHistory)
 		case keyTab:
 			// No completer wired (the non-TTY path never calls SetCompletion):
@@ -354,12 +343,10 @@ func (t *Terminal) readLineWith(prompt, prefill string, src byteSource, accepted
 			if t.detail == nil || accepted == nil {
 				continue // only the REPL's main input read opens it
 			}
-			if rowShown {
-				redraw("")
-			}
+			redraw("")
 			t.detail()
 		case keyUp:
-			if buf.hasNewline() && buf.lineUp() {
+			if buf.moveRow(spans(), -1) {
 				break // moved within the draft; history stays where it is
 			}
 			if hpos == 0 {
@@ -371,7 +358,7 @@ func (t *Terminal) readLineWith(prompt, prefill string, src byteSource, accepted
 			hpos--
 			setBuffer(buf, t.history.at(hpos))
 		case keyDown:
-			if buf.hasNewline() && buf.lineDown() {
+			if buf.moveRow(spans(), 1) {
 				break
 			}
 			if hpos >= t.history.Len() {
@@ -391,10 +378,18 @@ func (t *Terminal) readLineWith(prompt, prefill string, src byteSource, accepted
 			if !ok {
 				continue // non-TTY source: reverse-i-search needs the fd's reader
 			}
+			// The search takes the prompt's place on a single row.
+			io.WriteString(t.out, blk.erase(t.width()))
 			res, action := t.reverseSearch(rs)
+			io.WriteString(t.out, "\r\033[K")
 			switch action {
 			case rsSubmit:
-				io.WriteString(t.out, "\r\n")
+				setBuffer(buf, res)
+				redraw("")
+				if accepted != nil {
+					io.WriteString(t.out, blk.erase(t.width())+"\r\033[K"+accepted(res, t.width()))
+				}
+				io.WriteString(t.out, blk.leave()+"\r\n")
 				return res, nil
 			case rsAccept:
 				setBuffer(buf, res)
@@ -407,7 +402,7 @@ func (t *Terminal) readLineWith(prompt, prefill string, src byteSource, accepted
 			}
 			buf.deleteForward() // Ctrl-D mid-line deletes, like readline
 		case keyInterrupt:
-			io.WriteString(t.out, "^C\r\n")
+			io.WriteString(t.out, blk.leave()+"^C\r\n")
 			return "", ErrInterrupted
 		case keyRune:
 			buf.insert(ev.r)
@@ -536,7 +531,7 @@ func (t *Terminal) reverseSearch(src *readerSource) (string, int) {
 	idx, match, _ := t.history.searchBackward("", t.history.Len())
 
 	render := func() {
-		io.WriteString(t.out, "\r\033[K(reverse-i-search)`"+string(query)+"': "+firstLine(match))
+		io.WriteString(t.out, "\r\033[K"+truncate("(reverse-i-search)`"+string(query)+"': "+cellText([]rune(firstLine(match))), t.width()-1))
 	}
 	research := func(from int) {
 		if i, m, ok := t.history.searchBackward(string(query), from); ok {

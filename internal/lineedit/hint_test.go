@@ -65,12 +65,20 @@ func TestTabRowDescribesTheFocusedCommand(t *testing.T) {
 }
 
 func TestCandidateRowIsClearedOnTheNextKey(t *testing.T) {
-	_, out := driveEditor(t, "/co\tn\r")
-	i := strings.Index(out, "\0337") // the row was drawn (cursor saved around it)
-	if i < 0 {
-		t.Fatalf("no candidate row drawn: %q", out)
+	var out bytes.Buffer
+	term := &Terminal{out: &out}
+	term.SetCompletion(map[string]Completer{"slash": SlashCompleter{Commands: []string{"/compact", "/context"}}})
+	if _, err := term.readLineWith("> ", "", &sliceSource{data: []byte("/co\t")}, nil); err == nil {
+		t.Fatal("want EOF: no Enter was typed")
 	}
-	if !strings.Contains(out[i:], "\r\033[J") {
-		t.Errorf("the next redraw must clear the row below the input: %q", out[i:])
+	if s := screenOf(80, 24, out.String()); !strings.Contains(s.text(), "/context") {
+		t.Fatalf("no candidate row drawn:\n%s", s.text())
+	}
+	out.Reset()
+	if _, err := term.readLineWith("> ", "", &sliceSource{data: []byte("/co\tn")}, nil); err == nil {
+		t.Fatal("want EOF: no Enter was typed")
+	}
+	if s := screenOf(80, 24, out.String()); s.text() != "> /context" { // "text" is the preview
+		t.Errorf("the candidate row outlived the next key:\n%s", s.text())
 	}
 }
