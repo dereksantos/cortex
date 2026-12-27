@@ -513,7 +513,16 @@ writes table-driven tests:
 | `/quit`, `/exit` | Stops Cortex. Ctrl-D also stops Cortex. |
 
 In the REPL, Tab completes slash commands, `/model` ids, and `@path` file
-mentions. Alt-Enter adds a new line. An `@path` mention attaches the file
+mentions. Alt-Enter adds a new line. Long input wraps onto more rows, and the
+Up and Down keys move between them.
+
+While a turn runs, you can type the next message. Enter puts it in a queue,
+which shows above the input. Cortex sends the queued messages in order when the
+turn ends. To change the newest one, press Up on an empty line. If the turn
+fails or you stop it, the queued messages go back into the input and are not
+sent.
+
+An `@path` mention attaches the file
 to the turn:
 
 - Cortex puts a small file into the turn as text.

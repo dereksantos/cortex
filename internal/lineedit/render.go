@@ -10,86 +10,265 @@ import (
 	"github.com/dereksantos/cortex/internal/style"
 )
 
-// renderLine produces the escape-sequence string that redraws the input on a
-// single terminal row: carriage-return, clear-to-EOL, prompt, the visible slice
-// of the buffer, then the cursor repositioned. Keeping it to one row means a
-// plain "\r\033[K" always fully clears the previous render — no multi-row cursor
-// math. Two cases: a normal line scrolls horizontally to keep the cursor in
-// view; a multi-line paste collapses to a summary (you send it, you don't
-// in-line edit a pasted block).
-//
-// ghost is an optional dim hint drawn after the input (a completion preview);
-// it shows only when the input isn't scrolled and it fits, and never moves
-// the cursor.
-func renderLine(prompt string, buf *buffer, width int, ghost string) string {
+// contIndent is how far wrapped rows sit in from the left edge: enough to read
+// as one message, little enough to keep the terminal's width for text.
+const contIndent = 2
+
+// tabCells is how wide a tab is drawn. A raw tab would move the cursor by an
+// amount that depends on its column, which the row math can't see.
+const tabCells = 4
+
+// rowSpan is one screen row of the input: runes[start:end], drawn from column
+// indent. A newline belongs to no row.
+type rowSpan struct{ start, end, indent int }
+
+func runeCells(r rune) int {
+	switch {
+	case r == '\t':
+		return tabCells
+	case isControl(r):
+		return 1
+	}
+	return runewidth.RuneWidth(r)
+}
+
+func isControl(r rune) bool { return r < 0x20 || (r >= 0x7f && r < 0xa0) }
+
+// cellText is rs as drawn: tabs become spaces, and any other control character
+// (a pasted escape byte) becomes a visible stand-in instead of reaching the
+// terminal.
+func cellText(rs []rune) string {
+	var b strings.Builder
+	for _, r := range rs {
+		switch {
+		case r == '\t':
+			b.WriteString(strings.Repeat(" ", tabCells))
+		case isControl(r):
+			b.WriteRune('\ufffd')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// wrapInput splits the input into screen rows for a terminal width columns
+// wide, the first starting after a prompt promptW columns wide. Rows break
+// after a space when they can and mid-word when they must. The last column
+// stays free on every row, so the cursor always has a cell and the terminal
+// never wraps a row itself.
+func wrapInput(runes []rune, promptW, width int) []rowSpan {
+	var rows []rowSpan
+	indent, start, w, brk := promptW, 0, 0, -1
+	next := func(end, from int) {
+		rows = append(rows, rowSpan{start, end, indent})
+		indent, start, w, brk = contIndent, from, 0, -1
+	}
+	for i := 0; i < len(runes); {
+		r := runes[i]
+		if r == '\n' {
+			next(i, i+1)
+			i++
+			continue
+		}
+		c := runeCells(r)
+		if w+c > max(width-indent-1, 1) && i > start {
+			switch {
+			case r == ' ':
+				// The space that would start the next row ends this one instead.
+				next(i+1, i+1)
+				i++
+			case brk > start:
+				at := brk
+				next(at, at)
+				for _, moved := range runes[at:i] {
+					w += runeCells(moved)
+				}
+			default:
+				next(i, i)
+			}
+			continue
+		}
+		w += c
+		i++
+		if r == ' ' || r == '\t' {
+			brk = i
+		}
+	}
+	return append(rows, rowSpan{start, len(runes), indent})
+}
+
+// cursorRow is the row that shows rune position pos. A position where a row
+// was wrapped belongs to the row it starts.
+func cursorRow(rows []rowSpan, pos int) int {
+	for i := len(rows) - 1; i > 0; i-- {
+		if pos >= rows[i].start {
+			return i
+		}
+	}
+	return 0
+}
+
+// moveRow moves the cursor delta screen rows, keeping its column as nearly as
+// the target row allows. It reports false when there is no such row.
+func (b *buffer) moveRow(rows []rowSpan, delta int) bool {
+	from := cursorRow(rows, b.pos)
+	to := from + delta
+	if to < 0 || to >= len(rows) {
+		return false
+	}
+	col := rows[from].indent
+	for _, r := range b.runes[rows[from].start:b.pos] {
+		col += runeCells(r)
+	}
+	t := rows[to]
+	last := t.end
+	if to+1 < len(rows) && rows[to+1].start == t.end {
+		last = max(t.end-1, t.start) // t.end itself shows on the row after
+	}
+	b.pos = t.start
+	for at := t.indent; b.pos < last; b.pos++ {
+		at += runeCells(b.runes[b.pos])
+		if at > col {
+			break
+		}
+	}
+	return true
+}
+
+// inputWidths settles the geometry for a prompt: when it would leave too
+// little room beside it, the prompt takes a row of its own and the text starts
+// on the next.
+func inputWidths(prompt string, width int) (promptW int, ownRow bool) {
+	promptW = displayWidth(prompt)
+	if width-promptW-1 < min(10, width/2) {
+		return contIndent, true
+	}
+	return promptW, false
+}
+
+// maxInputRows caps how much of a terminal height rows tall the input may
+// take, so a long draft never pushes the conversation off the screen.
+func maxInputRows(height int) int { return max(2, min(12, height/2)) }
+
+// frame is a set of screen rows plus where the cursor rests among them.
+type frame struct {
+	lines    []string
+	row, col int
+}
+
+// renderInput lays the prompt and the input out over as many rows as they
+// need, up to maxRows; a longer draft shows the rows around the cursor and
+// says which. ghost is an optional dim hint drawn after a one-row input (a
+// completion preview) when it fits; it never moves the cursor.
+func renderInput(prompt string, buf *buffer, width, maxRows int, ghost string) frame {
 	if width < 1 {
 		width = 80
 	}
-	if buf.hasNewline() {
-		return renderSummary(prompt, buf, width)
-	}
-	out := renderScroll(prompt, buf, width)
-	if ghost == "" {
-		return out
-	}
-	used := displayWidth(prompt) + widthOf(buf.runes)
-	if used >= width-1 {
-		return out
-	}
-	hint := truncate(ghost, width-1-used)
-	if hint == "" {
-		return out
-	}
-	// renderScroll ends by parking the cursor; draw the hint right after the
-	// input, then re-park with the same tail.
-	park := out[strings.LastIndex(out, "\r"):]
-	return out[:strings.LastIndex(out, "\r")] + dim(hint) + park
-}
+	promptW, ownRow := inputWidths(prompt, width)
+	rows := wrapInput(buf.runes, promptW, width)
+	cur := cursorRow(rows, buf.pos)
 
-func renderScroll(prompt string, buf *buffer, width int) string {
-	promptW := displayWidth(prompt)
-	avail := width - promptW
-	if avail < 1 {
-		avail = 1
+	top, end := 0, len(rows)
+	if len(rows) > maxRows {
+		shown := max(maxRows-1, 1) // one row goes to the position note
+		top = min(max(cur-shown/2, 0), len(rows)-shown)
+		end = top + shown
 	}
-	runes := buf.runes
-
-	// Scroll the window start right until the cursor fits within avail-1
-	// columns (leaving a cell for the cursor itself at the far edge).
-	start := 0
-	for widthOf(runes[start:buf.pos]) > avail-1 {
-		start++
+	var f frame
+	if ownRow {
+		f.lines = append(f.lines, truncate(prompt, width-1))
 	}
-	// Extend the visible window as far right as fits.
-	end, w := start, 0
-	for end < len(runes) {
-		rw := runewidth.RuneWidth(runes[end])
-		if w+rw > avail {
-			break
+	for i := top; i < end; i++ {
+		r := rows[i]
+		lead := strings.Repeat(" ", r.indent)
+		if i == 0 && !ownRow {
+			lead = prompt
 		}
-		w += rw
-		end++
+		text := cellText(buf.runes[r.start:r.end])
+		if r.indent+runewidth.StringWidth(text) >= width {
+			text = strings.TrimSuffix(text, " ") // the space a wrap left hanging
+		}
+		if i == cur {
+			f.row = len(f.lines)
+			f.col = r.indent + runewidth.StringWidth(cellText(buf.runes[r.start:buf.pos]))
+		}
+		f.lines = append(f.lines, lead+text)
 	}
-
-	cursorCol := promptW + widthOf(runes[start:buf.pos])
-	out := "\r\033[K" + prompt + string(runes[start:end]) + "\r"
-	if cursorCol > 0 {
-		out += fmt.Sprintf("\033[%dC", cursorCol)
+	if end-top < len(rows) {
+		note := fmt.Sprintf("  rows %d-%d of %d", top+1, end, len(rows))
+		f.lines = append(f.lines, dim(truncate(note, width-1)))
+	} else if len(rows) == 1 && ghost != "" {
+		last := len(f.lines) - 1
+		if room := width - 1 - displayWidth(f.lines[last]); room > 0 {
+			if hint := truncate(ghost, room); hint != "" {
+				f.lines[last] += dim(hint)
+			}
+		}
 	}
-	return out
+	return f
 }
 
-// renderSummary shows a multi-line buffer (a paste, or Alt-Enter newlines)
-// on its single row as the line holding the cursor — scrolled and editable
-// like any other line — with a dim "[line 2/3]" tag, so a multi-line draft
-// stays editable instead of collapsing to a frozen digest.
-func renderSummary(prompt string, buf *buffer, width int) string {
-	start, end, line, lines := buf.lineBounds()
-	cur := &buffer{runes: buf.runes[start:end], pos: buf.pos - start}
-	tag := fmt.Sprintf("  [line %d/%d]", line, lines)
-	out := renderScroll(prompt, cur, width-displayWidth(tag))
-	cut := strings.LastIndex(out, "\r")
-	return out[:cut] + dim(tag) + out[cut:]
+// block is a frame on the screen: what it takes to erase it again.
+type block struct {
+	width    int
+	widths   []int // each row's drawn width
+	row, col int   // where the cursor rests
+}
+
+// draw returns the bytes that put f on screen from the cursor's row down and
+// park the cursor in it.
+func (b *block) draw(f frame, width int) string {
+	b.width, b.row, b.col = width, f.row, f.col
+	b.widths = b.widths[:0]
+	var out strings.Builder
+	for i, l := range f.lines {
+		if i > 0 {
+			out.WriteString("\r\n")
+		}
+		out.WriteString("\r\033[K" + l)
+		b.widths = append(b.widths, displayWidth(l))
+	}
+	if up := len(f.lines) - 1 - f.row; up > 0 {
+		fmt.Fprintf(&out, "\033[%dA", up)
+	}
+	out.WriteString("\r")
+	if f.col > 0 {
+		fmt.Fprintf(&out, "\033[%dC", f.col)
+	}
+	return out.String()
+}
+
+// erase returns the bytes that clear the block and leave the cursor at its
+// top-left; "" when nothing is drawn. A terminal narrowed since the draw has
+// re-wrapped the rows, so each may now cover several.
+func (b *block) erase(width int) string {
+	if len(b.widths) == 0 {
+		return ""
+	}
+	up := b.row
+	if width > 0 && width < b.width {
+		up = b.col / width
+		for _, w := range b.widths[:b.row] {
+			up += max(1, (w+width-1)/width)
+		}
+	}
+	b.widths = b.widths[:0]
+	if up > 0 {
+		return fmt.Sprintf("\033[%dA\r\033[J", up)
+	}
+	return "\r\033[J"
+}
+
+// leave returns the bytes that move the cursor to the block's last row, so
+// what prints next lands below it. The rows stay in scrollback.
+func (b *block) leave() string {
+	down := len(b.widths) - 1 - b.row
+	b.widths = b.widths[:0]
+	if down > 0 {
+		return fmt.Sprintf("\033[%dB", down)
+	}
+	return ""
 }
 
 // truncate cuts s to at most w display columns, appending "…" if shortened.
@@ -139,8 +318,6 @@ func truncate(s string, w int) string {
 	}
 	return b.String()
 }
-
-func widthOf(rs []rune) int { return runewidth.StringWidth(string(rs)) }
 
 // displayWidth measures visible columns, ignoring ANSI escape sequences (the
 // prompt carries color codes that occupy no cells).

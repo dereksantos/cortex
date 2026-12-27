@@ -577,14 +577,15 @@ func runAnchoredTurn(session *CortexSession, editor *lineedit.Terminal, input, s
 // command's TurnWithPlan (#150) is a multi-turn one.
 func runUnderAnchor(session *CortexSession, editor *lineedit.Terminal, seed string, fn func(ctx context.Context) error) (string, error) {
 	anchor, ctx := editor.Anchor(session.Prompt(), seed)
+	anchor.SetQueue(session.queued)
 	r, w, err := os.Pipe()
 	if err != nil {
 		// Pipe setup failed (rare): run fn WITHOUT the anchor so it still runs
 		// and cancels cleanly, mirroring runAnchoredTurn's fallback.
-		anchor.Stop()
+		draft := anchor.Stop()
 		c, stop := editor.Interruptible(context.Background())
 		e := fn(c)
-		return stop(), e
+		return draft + stop(), e
 	}
 	realStdout := os.Stdout
 	os.Stdout = w
@@ -619,7 +620,34 @@ func runUnderAnchor(session *CortexSession, editor *lineedit.Terminal, seed stri
 	w.Close()
 	<-drained
 	r.Close()
-	return anchor.Stop(), turnErr
+	stopped := turnErr != nil || ctx.Err() != nil // before Stop, which cancels ctx
+	draft := anchor.Stop()
+	var note string
+	draft, session.queued, note = settleQueue(draft, anchor.Queued(), stopped)
+	if note != "" {
+		fmt.Println(style.Paint(note, style.Dim))
+	}
+	return draft, turnErr
+}
+
+// settleQueue decides what happens to the messages queued during a turn. After
+// a turn that finished they run next, in order. After one that failed or was
+// interrupted nothing runs on its own: they were written expecting that turn's
+// result, so they go back into the input, ahead of the draft, for the user to
+// send or change.
+func settleQueue(draft string, queued []string, stopped bool) (newDraft string, run []string, note string) {
+	if !stopped || len(queued) == 0 {
+		return draft, queued, ""
+	}
+	parts := queued
+	if draft != "" {
+		parts = append(append([]string{}, queued...), draft)
+	}
+	what := "queued message"
+	if len(queued) > 1 {
+		what = fmt.Sprintf("%d queued messages", len(queued))
+	}
+	return strings.Join(parts, "\n"), nil, "stopped early: " + what + " not sent, back in the input"
 }
 
 // printTestReceipt prints a turn's (or plan run's) "tests changed" receipt

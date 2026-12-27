@@ -158,35 +158,6 @@ func TestDecodeBracketedPaste(t *testing.T) {
 	}
 }
 
-func TestRenderScrollKeepsCursorVisible(t *testing.T) {
-	b := &buffer{}
-	b.insert([]rune("0123456789")...) // pos at end (10)
-	out := renderLine("> ", b, 6, "") // prompt width 2, avail 4
-	// One row only: must start with CR+clear and contain the prompt.
-	if !strings.HasPrefix(out, "\r\033[K> ") {
-		t.Errorf("render prefix wrong: %q", out)
-	}
-	// The far-left chars scroll off; the tail near the cursor stays visible.
-	if !strings.Contains(out, "9") {
-		t.Errorf("cursor tail not visible: %q", out)
-	}
-	if strings.Contains(stripANSI(out), "0123") {
-		t.Errorf("head should have scrolled off: %q", stripANSI(out))
-	}
-}
-
-func TestRenderSummaryForPaste(t *testing.T) {
-	b := &buffer{}
-	b.insert([]rune("first\nsecond\nthird")...)
-	out := renderLine("> ", b, 80, "")
-	plain := stripANSI(out)
-	// A paste leaves the cursor at its end: the row shows that line, editable,
-	// and where it sits in the draft (multiline_test.go covers navigation).
-	if !strings.Contains(plain, "> third") || !strings.Contains(plain, "[line 3/3]") {
-		t.Errorf("summary = %q, want the cursor's line + its position", plain)
-	}
-}
-
 func TestStripANSIWidth(t *testing.T) {
 	// Colored prompt occupies only its visible glyphs.
 	colored := "\x1b[36m> \x1b[0m"

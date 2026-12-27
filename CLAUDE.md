@@ -245,7 +245,11 @@ files · grep 2 searches` — printed when the run ends
 own mid-turn output). The input row is status first, cursor last —
 `qwen3.8-27b  1k|22k  . ❯ ` (`Prompt`/`PromptStatus`); on Enter the row is
 rewritten as a timestamped echo of the input
-(`lineedit.Terminal.SetAcceptedLine`, via `ReadLineEcho`). Answers sit under
+(`lineedit.Terminal.SetAcceptedLine`, via `ReadLineEcho`). Input wraps over as
+many rows as it needs (`renderInput`, capped at half the screen); Enter during
+a turn queues the message (`Anchor`'s queue → `CortexSession.queued`, run in
+order by the input loop, or put back in the draft when the turn failed or was
+interrupted — `settleQueue`). Answers sit under
 the gutter, rendered with a quieted glamour theme (accent inline code, no
 chips, plain bold headings, `-` bullets), and end with a one-line footer
 (`cmd/cortex/footer.go`: elapsed · thought · tools · files · cost). Every
