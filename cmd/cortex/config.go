@@ -1052,6 +1052,9 @@ type ReplConfig struct {
 	// these regardless of this setting when it's unset/"zones"), or
 	// "numeric" (the pre-bar "used/window" text).
 	Gauge string `json:"gauge"`
+	// ProjectSummary opts in to the startup banner's "Project:" line. It
+	// costs a full model turn before the first prompt, so nil/absent is off.
+	ProjectSummary *bool `json:"project_summary"`
 }
 
 // PromptConfig customizes the system prompt (docs/configuration.md's
@@ -2037,6 +2040,7 @@ func mergeRepl(base, over ReplConfig) ReplConfig {
 	return ReplConfig{
 		TickerIntervalMs: mergeIntField(base.TickerIntervalMs, over.TickerIntervalMs),
 		Gauge:            gauge,
+		ProjectSummary:   mergeBoolPtr(base.ProjectSummary, over.ProjectSummary),
 	}
 }
 
@@ -2623,6 +2627,12 @@ func mergePrompt(base, over PromptConfig) PromptConfig {
 // lists before falling back to an "N more omitted" line — config-overridable
 // via skills.index_max (cmd/cortex/skills.go).
 const skillsIndexMaxDefault = 20
+
+// projectSummaryEnabled reports whether startup asks the model to summarize
+// the project (repl.project_summary). Nil/absent means off.
+func (c *Config) projectSummaryEnabled() bool {
+	return c != nil && c.Repl.ProjectSummary != nil && *c.Repl.ProjectSummary
+}
 
 // skillsEnabled reports whether Agent Skills discovery+injection is on.
 // Nil/absent means enabled — an availability kill-switch, not consent,
