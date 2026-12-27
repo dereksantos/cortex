@@ -178,7 +178,7 @@ func (cs *CortexSession) attachTurnImages(msg *Message, images []TurnImage) []st
 	if !cs.ImageInputEnabled() {
 		var notes []string
 		for _, img := range usable {
-			notes = append(notes, fmt.Sprintf("%s was not sent — the bound model takes no image input (set models.code.vision to true to attach images)", img.Ref))
+			notes = append(notes, fmt.Sprintf("%s was not sent — the bound model takes no image input as served (a llama.cpp server needs the model's mmproj file; if your server does take images, set models.code.vision to true)", img.Ref))
 		}
 		return notes
 	}

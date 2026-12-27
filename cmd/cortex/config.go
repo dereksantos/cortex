@@ -274,6 +274,8 @@ type ModelInfo struct {
 	SwapGroup    string
 	AlwaysWarm   bool
 	Experimental bool
+	// Vision is the router's statement on image input; nil = not stated.
+	Vision *bool `json:",omitempty"`
 }
 
 // thinkingMode resolves the model's effective thinking_mode: the fleet's
@@ -346,6 +348,8 @@ func discoverFleet(ctx context.Context, endpoint, key string) Fleet {
 				SwapGroup    string `json:"swap_group"`
 				AlwaysWarm   bool   `json:"always_warm"`
 				Experimental bool   `json:"experimental"`
+				// LiteLLM's field name; null or absent means "not stated".
+				SupportsVision *bool `json:"supports_vision"`
 			} `json:"model_info"`
 		} `json:"data"`
 	}
@@ -363,6 +367,7 @@ func discoverFleet(ctx context.Context, endpoint, key string) Fleet {
 			SwapGroup:    m.ModelInfo.SwapGroup,
 			AlwaysWarm:   m.ModelInfo.AlwaysWarm,
 			Experimental: m.ModelInfo.Experimental,
+			Vision:       m.ModelInfo.SupportsVision,
 		}
 	}
 	return f
