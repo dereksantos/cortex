@@ -89,7 +89,7 @@ func TestOutlineLanguages(t *testing.T) {
 		},
 	}
 
-	covered := map[string]bool{"md": true} // outline_test.go
+	covered := map[string]bool{"md": true, "kt": true, "swift": true} // outline_test.go, kotlin_swift_test.go
 	for _, tc := range cases {
 		covered[tc.lang] = true
 		for _, file := range tc.files {
