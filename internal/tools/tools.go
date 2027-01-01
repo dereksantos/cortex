@@ -1100,6 +1100,9 @@ func runSubagent(ctx context.Context, tc ToolCall, deps ToolDeps, sa Subagent) (
 	popNest()
 	printSubagentDone(deps, frame, digest, err)
 	if err != nil {
+		if ctx.Err() != nil && changesThings(sa.Tools) {
+			return stoppedSubagentNote(ctx, sa.Name), nil
+		}
 		return "", err
 	}
 	if strings.TrimSpace(digest) == "" {
@@ -2641,6 +2644,15 @@ func bash(ctx context.Context, tc ToolCall, deps ToolDeps) (string, BashOutcome,
 		shellCmd.Dir = runDir
 	}
 	out, runErr := shellCmd.CombinedOutput()
+	if shellCmd.ProcessState == nil && ctx.Err() != nil {
+		// ctx ended between the gate and the spawn: no process was started.
+		return "Error: not run: " + stopCause(ctx) + " before this command started", BashOutcome{}, nil
+	}
+	if ctx.Err() != nil && errors.Is(runErr, ctx.Err()) {
+		// ctx ended just as the shell exited 0: exec reports ctx's error for a
+		// command that finished.
+		runErr = nil
+	}
 	result := string(out)
 	// Oversized output is studied, not lost: the full output spills to
 	// .cortex/shell/ and the model gets a cited digest plus the spill path
@@ -2679,7 +2691,11 @@ func bash(ctx context.Context, tc ToolCall, deps ToolDeps) (string, BashOutcome,
 		if exitErr != nil && exitErr.ExitCode() >= 0 {
 			exitCode = exitErr.ExitCode()
 		}
-		result += "\n[exit error: " + runErr.Error() + "]"
+		if cutOff(ctx, shellCmd.ProcessState) {
+			result += "\n" + stoppedCommandNote(ctx)
+		} else {
+			result += "\n[exit error: " + runErr.Error() + "]"
+		}
 		// A failed command made no commit (or not one to be proud of): the
 		// intent receipt stands alone, with no verified fact behind it.
 		if attributionNote != "" {

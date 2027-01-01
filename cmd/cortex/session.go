@@ -15,6 +15,7 @@ import (
 	"github.com/dereksantos/cortex/internal/presence"
 	"github.com/dereksantos/cortex/internal/redact"
 	"github.com/dereksantos/cortex/internal/style"
+	"github.com/dereksantos/cortex/internal/tools"
 )
 
 const (
@@ -272,6 +273,11 @@ func (cs *CortexSession) ResumeTranscript(id string) error {
 		f.Close()
 		return fmt.Errorf("session %s is empty", id)
 	}
+	unrecorded := unrecordedResults(msgs)
+	for _, m := range unrecorded {
+		msgs = append(msgs, m)
+		turns = append(turns, turns[len(turns)-1]) // the turn that was cut off
+	}
 	cs.Request.Messages = msgs
 	cs.ws, cs.turns = cs.replayWorkingSet(msgs, turns)
 	cs.outline = nil
@@ -287,7 +293,37 @@ func (cs *CortexSession) ResumeTranscript(id string) error {
 	}
 	cs.SessionID = id
 	cs.transcript = f
+	// Write the added results too, so the transcript matches what the model is
+	// sent and a later resume doesn't add them again.
+	for _, m := range unrecorded {
+		cs.writeEntry(sessionEntry{Kind: kindMessage, Turn: turns[len(turns)-1], Message: m})
+	}
 	return nil
+}
+
+// unrecordedResults returns a result for every tool call at the end of msgs
+// that has none. A process that exits mid-turn leaves the assistant's calls in
+// the transcript without their results; resumed as is, the model is never told
+// that those calls were cut off, and a strict backend rejects the request. Only
+// a batch that ends the transcript is completed: anything after it means the
+// session already went on without the results.
+func unrecordedResults(msgs []Message) []Message {
+	last := len(msgs) - 1
+	answered := map[string]bool{}
+	for last >= 0 && msgs[last].Role == RoleTool {
+		answered[msgs[last].ToolCallID] = true
+		last--
+	}
+	if last < 0 {
+		return nil
+	}
+	var out []Message
+	for _, call := range msgs[last].ToolCalls {
+		if !answered[call.ID] {
+			out = append(out, Message{Role: RoleTool, ToolCallID: call.ID, Content: tools.UnrecordedResultNote(call.Function.Name)})
+		}
+	}
+	return out
 }
 
 func latestSessionID(dir string) (string, error) {

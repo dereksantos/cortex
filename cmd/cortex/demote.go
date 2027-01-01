@@ -195,11 +195,20 @@ func turnOutlineEntry(turn int, span cache.TurnSpan, msgs []Message, sessionID s
 		userContent = string(r[:outlineUserCap]) + "… (truncated; recall the citation below for the rest)"
 	}
 
-	// Build map from ToolCallID to ok/err by scanning RoleTool messages
-	resultMap := make(map[string]bool) // true = ok, false = err
+	// Build map from ToolCallID to its outcome label by scanning RoleTool messages
+	resultMap := make(map[string]string)
 	for _, msg := range msgs {
 		if msg.Role == "tool" {
-			resultMap[msg.ToolCallID] = !strings.HasPrefix(msg.Content, "Error:")
+			switch {
+			case strings.HasPrefix(msg.Content, "Error:"):
+				resultMap[msg.ToolCallID] = "[err]"
+			case tools.OutcomeUnknown(msg.Content):
+				// The turn was stopped, or Cortex exited, before this call
+				// finished: neither label above is known to be true.
+				resultMap[msg.ToolCallID] = "[outcome unknown]"
+			default:
+				resultMap[msg.ToolCallID] = "[ok]"
+			}
 		}
 	}
 
@@ -211,15 +220,11 @@ func turnOutlineEntry(turn int, span cache.TurnSpan, msgs []Message, sessionID s
 		}
 		for _, call := range msg.ToolCalls {
 			label := call.ActivityLabel()
-			ok, exists := resultMap[call.ID]
+			outcome, exists := resultMap[call.ID]
 			if !exists {
-				ok = true // default to ok when no result message found
+				outcome = "[ok]" // default to ok when no result message found
 			}
-			if ok {
-				label += " [ok]"
-			} else {
-				label += " [err]"
-			}
+			label += " " + outcome
 			actions = append(actions, label)
 			// An image the harness spliced onto the corresponding tool result
 			// (read_file on an image, #217) is named in the same action list —

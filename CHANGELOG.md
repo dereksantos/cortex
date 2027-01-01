@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   labeled in the REPL, on stderr, and under `receipt_contradiction` in
   `--json` (#221).
 
+### Fixed
+- A command or `agent` call cut off by a stopped turn is reported to the model
+  with its outcome unknown, not as a failure, and the model is told to check
+  the current state before it repeats the call. A session that exited with
+  calls pending gives them such a result on resume; before, they had none.
+
 ## [0.5.0] - 2026-10-24
 
 ### Security
