@@ -449,6 +449,15 @@ the model-driven memory tools
   about what the command was for: if it was meant to check something, that
   result is still unknown — don't guess it, don't substitute a check of
   something else, mark it unverified.
+  A command the turn's end cuts off (Ctrl-C, `/stop`, a deadline) reports its
+  outcome as unknown instead of as an exit error, and tells the model to check
+  the current state before running it again; so does a stopped `agent` call
+  (`internal/tools/outcome_unknown.go`). A command the stop caught before it
+  started says it was not run. On resume, a call that was pending when Cortex
+  exited gets a result that says its outcome is unknown, or, for a tool that
+  only reads, that it is safe to make again (`unrecordedResults`,
+  `session.go`). Demotion keeps the label: `[outcome unknown]` in the outline,
+  `outcome unknown` in an in-turn stub.
   The gate also tracks "same-action" effect classes so a blocked
   action can't be re-routed in a later command: `git-history-write` and
   `hook-disabling` act as one barred group (a refused `git commit` can't

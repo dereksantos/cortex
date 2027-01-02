@@ -1100,6 +1100,9 @@ func runSubagent(ctx context.Context, tc ToolCall, deps ToolDeps, sa Subagent) (
 	popNest()
 	printSubagentDone(deps, frame, digest, err)
 	if err != nil {
+		if ctx.Err() != nil && changesThings(sa.Tools) {
+			return stoppedSubagentNote(ctx, sa.Name), nil
+		}
 		return "", err
 	}
 	if strings.TrimSpace(digest) == "" {
@@ -2640,7 +2643,23 @@ func bash(ctx context.Context, tc ToolCall, deps ToolDeps) (string, BashOutcome,
 	if runDir != "" {
 		shellCmd.Dir = runDir
 	}
+	killed := false
+	shellCmd.Cancel = func() error {
+		err := shellCmd.Process.Kill()
+		killed = err == nil // not when the shell was already done
+		return err
+	}
 	out, runErr := shellCmd.CombinedOutput()
+	stopped := cutOff(ctx, shellCmd.ProcessState, killed)
+	if shellCmd.ProcessState == nil && ctx.Err() != nil {
+		// ctx ended between the gate and the spawn: no process was started.
+		return "Error: not run: " + stopCause(ctx) + " before this command started", BashOutcome{}, nil
+	}
+	if ctx.Err() != nil && errors.Is(runErr, ctx.Err()) {
+		// ctx ended just as the shell exited 0: exec reports ctx's error for a
+		// command that finished.
+		runErr = nil
+	}
 	result := string(out)
 	// Oversized output is studied, not lost: the full output spills to
 	// .cortex/shell/ and the model gets a cited digest plus the spill path
@@ -2679,14 +2698,20 @@ func bash(ctx context.Context, tc ToolCall, deps ToolDeps) (string, BashOutcome,
 		if exitErr != nil && exitErr.ExitCode() >= 0 {
 			exitCode = exitErr.ExitCode()
 		}
-		result += "\n[exit error: " + runErr.Error() + "]"
-		// A failed command made no commit (or not one to be proud of): the
-		// intent receipt stands alone, with no verified fact behind it.
+		if !stopped {
+			result += "\n[exit error: " + runErr.Error() + "]"
+		}
+		// A failed command made no commit (or not one to be proud of), and a
+		// stopped one is not known to have: the intent receipt stands alone,
+		// with no verified fact behind it.
 		if attributionNote != "" {
 			result += "\n" + attributionNote
 		}
 		if rewriteNote != "" {
 			result += "\n" + rewriteNote
+		}
+		if stopped {
+			result += "\n" + stoppedCommandNote(ctx) // last: see OutcomeUnknown
 		}
 		return result, BashOutcome{Ran: true, ExitCode: exitCode}, nil
 	}

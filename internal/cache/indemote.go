@@ -213,8 +213,14 @@ func InTurnStubContent(toolLabel string, sizeLines int, ok bool, firstErrLine, c
 	if !ok {
 		status = "error"
 	}
+	return InTurnStub(toolLabel, sizeLines, status, firstErrLine, citation)
+}
+
+// InTurnStub is InTurnStubContent for a result whose status is neither ok nor
+// error, such as a call that was cut off ("outcome unknown").
+func InTurnStub(toolLabel string, sizeLines int, status, firstErrLine, citation string) string {
 	b := InTurnStubPrefix + " " + toolLabel + " → " + strconv.Itoa(sizeLines) + " lines, " + status
-	if !ok && firstErrLine != "" {
+	if status == "error" && firstErrLine != "" {
 		b += ": " + firstErrLine
 	}
 	if citation != "" {
