@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -106,27 +105,112 @@ func TestBashNotStartedSaysNotRun(t *testing.T) {
 	}
 }
 
-// TestKnownOutcomesStayKnown: an exit the harness observed is reported as
-// that, never as unknown.
-func TestKnownOutcomesStayKnown(t *testing.T) {
-	out, _, err := Execute(context.Background(), bashCall(t, "exit 3"), refuserGate{gateOk: true})
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if !strings.Contains(out, "[exit error: exit status 3]") || OutcomeUnknown(out) {
-		t.Errorf("result = %q, want the real exit status", out)
-	}
+// stopsWhileSummarizing stops the turn during the digest of oversized output,
+// after the command is already over.
+type stopsWhileSummarizing struct {
+	refuserGate
+	cancel context.CancelFunc
+}
 
-	// The shell exited by itself and the turn was stopped just after.
-	cmd := exec.Command("bash", "-c", "exit 3")
-	var exitErr *exec.ExitError
-	if err := cmd.Run(); !errors.As(err, &exitErr) {
-		t.Fatalf("run: %v, want an exit error", err)
+func (d stopsWhileSummarizing) Summarize(context.Context, string, string, int) (string, bool, error) {
+	d.cancel()
+	return "DIGEST", true, nil
+}
+
+// TestKnownOutcomesStayKnown: an end the harness observed is reported as that,
+// never as unknown, even when the turn is stopped while the call is still open.
+func TestKnownOutcomesStayKnown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("relies on Unix signal semantics; the bash tool on Windows is #288 phase 3")
+	}
+	cases := []struct {
+		name    string
+		command string
+		stop    string // "", "digest", or "child": when the turn is stopped
+		want    string
+		wantNot string
+	}{
+		{name: "own exit code", command: "exit 3", want: "[exit error: exit status 3]"},
+		{name: "own interrupt, turn not stopped", command: "kill -INT $$", want: "[exit error: signal: interrupt"},
+		{name: "own signal, stopped during the digest", command: "head -c 40000 /dev/zero | tr '\\0' x; kill -TERM $$", stop: "digest", want: "[exit error: signal: terminated"},
+		// The shell is over, but its child holds the output open.
+		{name: "own signal, stopped while a child lingers", command: "sleep 1 & touch effect; kill -TERM $$", stop: "child", want: "[exit error: signal: terminated"},
+		{name: "exit 0, stopped while a child lingers", command: "sleep 1 & touch effect; echo finished", stop: "child", want: "finished", wantNot: "[exit error:"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var deps ToolDeps = refuserGate{gateOk: true}
+			switch tc.stop {
+			case "digest":
+				deps = stopsWhileSummarizing{refuserGate: refuserGate{gateOk: true}, cancel: cancel}
+			case "child":
+				go func() {
+					for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+						if _, err := os.Stat("effect"); err == nil {
+							break
+						}
+					}
+					time.Sleep(300 * time.Millisecond) // the shell exits right after the effect
+					cancel()
+				}()
+			}
+			out, outcome, err := Execute(ctx, bashCall(t, tc.command), deps)
+			if err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			if tc.stop != "" && ctx.Err() == nil {
+				t.Fatal("the turn was never stopped, so this proves nothing")
+			}
+			if !outcome.Ran || !strings.Contains(out, tc.want) || OutcomeUnknown(out) {
+				t.Errorf("result = %q (%+v), want the observed end %q", out, outcome, tc.want)
+			}
+			if tc.wantNot != "" && strings.Contains(out, tc.wantNot) {
+				t.Errorf("result = %q, must not contain %q", out, tc.wantNot)
+			}
+		})
+	}
+}
+
+// TestInterruptBeforeTheTurnEnds: a Ctrl-C sent to the whole process group can
+// end the shell before it ends the turn. The stop follows within moments.
+func TestInterruptBeforeTheTurnEnds(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("relies on Unix signal semantics; the bash tool on Windows is #288 phase 3")
+	}
+	cmd := exec.Command("bash", "-c", "kill -INT $$")
+	if err := cmd.Run(); err == nil {
+		t.Fatal("the shell survived its interrupt")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if cutOff(ctx, cmd.ProcessState) {
-		t.Error("cutOff = true for a shell that exited with its own code")
+	time.AfterFunc(interruptGrace/10, cancel)
+	if !cutOff(ctx, cmd.ProcessState, false) {
+		t.Error("cutOff = false for an interrupt that the turn's end followed")
+	}
+}
+
+// TestOutcomeUnknownIsTheLastLine: output that merely contains a note, such as a
+// printed transcript, is not an unknown outcome.
+func TestOutcomeUnknownIsTheLastLine(t *testing.T) {
+	note := UnrecordedResultNote(FunctionBash)
+	cases := []struct {
+		name, result string
+		want         bool
+	}{
+		{"alone", note, true},
+		{"after output", "partial\n\n" + note, true},
+		{"printed, then more output", note + "\nall done", false},
+		{"quoted in a line", "log: " + note, false},
+		{"empty", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := OutcomeUnknown(tc.result); got != tc.want {
+				t.Errorf("OutcomeUnknown(%q) = %v, want %v", tc.result, got, tc.want)
+			}
+		})
 	}
 }
 
@@ -176,7 +260,7 @@ func TestUnrecordedResultNote(t *testing.T) {
 		{FunctionAgent, "Check the current state before you make it again"},
 		{"a_tool_added_later", "Check the current state before you make it again"},
 		{FunctionReadFile, "safe to make again"},
-		{FunctionStudy, "safe to make again"},
+		{FunctionStudy, "Check the current state before you make it again"}, // config can grant it bash
 	}
 	for _, tc := range cases {
 		t.Run(tc.tool, func(t *testing.T) {

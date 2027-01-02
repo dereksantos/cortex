@@ -16,6 +16,7 @@ import (
 
 	"github.com/dereksantos/cortex/internal/cache"
 	"github.com/dereksantos/cortex/internal/shellrisk"
+	"github.com/dereksantos/cortex/internal/tools"
 )
 
 // scriptedBackend answers with the scripted SSE bodies in order (then "done"), and
@@ -203,6 +204,7 @@ func TestResumeReportsUnrecordedCalls(t *testing.T) {
 func TestUnrecordedResultsOnlyAtTheEnd(t *testing.T) {
 	calls := Message{Role: "assistant", ToolCalls: []ToolCall{{ID: "c1", Function: FunctionCall{Name: FunctionBash}}}}
 	answer := Message{Role: RoleTool, ToolCallID: "c1", Content: "ok"}
+	twice := Message{Role: "assistant", ToolCalls: append(calls.ToolCalls[:1:1], calls.ToolCalls[0])}
 	user := Message{Role: RoleUser, Content: "go on"}
 	cases := []struct {
 		name string
@@ -211,16 +213,69 @@ func TestUnrecordedResultsOnlyAtTheEnd(t *testing.T) {
 	}{
 		{"pending at the end", []Message{user, calls}, 1},
 		{"answered", []Message{user, calls, answer}, 0},
+		{"one ID for two calls, one answered", []Message{user, twice, answer}, 1},
 		{"pending, then the session went on", []Message{user, calls, user}, 0},
 		{"no calls", []Message{user}, 0},
 		{"empty", nil, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := unrecordedResults(tc.msgs); len(got) != tc.want {
+			if got := unrecordedResults(tc.msgs, false); len(got) != tc.want {
 				t.Errorf("unrecordedResults = %+v, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestResumeAfterTheTurnEnded: a wrap-up round offers no tools, so a call in its
+// reply never ran. The turn still ended, and the model is told so.
+func TestResumeAfterTheTurnEnded(t *testing.T) {
+	quickRetries(t)
+	cs := newTestSession(t)
+	cs.ws = cs.newWorkingSet(len(cs.Request.Messages))
+	cs.turnNo, cs.turns = 1, 1
+	cs.Append(Message{Role: RoleUser, Content: "deploy it"})
+	cs.Append(Message{Role: "assistant", Content: "Built. Next I would deploy.", ToolCalls: []ToolCall{
+		{ID: "c1", Type: "function", Function: FunctionCall{Name: FunctionBash, Arguments: `{"command":"./deploy"}`}},
+	}})
+	cs.writeSessionState() // what Turn writes as it returns
+	id := cs.SessionID
+	cs.transcript.Close()
+
+	srv := newScriptedBackend(t)
+	resumed := &CortexSession{Window: 100000, Request: &AgentRequest{Model: "m", BaseURL: srv.URL}}
+	if err := resumed.ResumeTranscript(id); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	defer resumed.Close()
+	if _, err := resumed.Turn(context.Background(), "go on"); err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	got := srv.lastRequest(t)["c1"]
+	if !strings.Contains(got, "not run") || strings.Contains(got, "outcome unknown") {
+		t.Errorf("result of c1 = %q, want a plain not-run statement", got)
+	}
+}
+
+// TestInTurnStubKeepsUnknownOutcome: the one-line stub that replaces an older
+// result during a long turn must not call an unknown outcome ok.
+func TestInTurnStubKeepsUnknownOutcome(t *testing.T) {
+	cs := indemoteSession(120000)
+	turnStart := len(cs.Request.Messages)
+	for i := 0; i < 30; i++ {
+		a, r := indemoteToolResult(i, 12000)
+		if i == 0 {
+			r.Content += "\n" + tools.UnrecordedResultNote(FunctionBash)
+		}
+		cs.Request.Messages = append(cs.Request.Messages, a, r)
+	}
+	cs.applyInTurnDemotion(cs.Request, turnStart)
+	first, second := cs.Request.Messages[turnStart+1].Content, cs.Request.Messages[turnStart+3].Content
+	if !strings.HasPrefix(first, "[demoted:") || !strings.Contains(first, " lines, outcome unknown") {
+		t.Errorf("stub of the cut-off call = %q, want its outcome unknown", first200(first))
+	}
+	if !strings.HasPrefix(second, "[demoted:") || !strings.Contains(second, " lines, ok") {
+		t.Errorf("stub of a finished call = %q, want ok", first200(second))
 	}
 }
 
@@ -234,7 +289,7 @@ func TestOutlineKeepsUnknownOutcome(t *testing.T) {
 			{ID: "c2", Function: FunctionCall{Name: FunctionBash, Arguments: `{"command":"ls"}`}},
 		}},
 	}
-	msgs = append(msgs, unrecordedResults(msgs)[0], Message{Role: RoleTool, ToolCallID: "c2", Content: "a\nb"})
+	msgs = append(msgs, unrecordedResults(msgs, false)[0], Message{Role: RoleTool, ToolCallID: "c2", Content: "a\nb"})
 	entry := turnOutlineEntry(1, cache.TurnSpan{Start: 0, End: len(msgs)}, msgs, "s")
 	if len(entry.Actions) != 2 {
 		t.Fatalf("actions = %v, want 2", entry.Actions)

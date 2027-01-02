@@ -57,6 +57,7 @@ import (
 	"strings"
 
 	"github.com/dereksantos/cortex/internal/cache"
+	"github.com/dereksantos/cortex/internal/tools"
 )
 
 // inTurnKeepRecent resolves the count of the turn's most-recent tool results
@@ -256,8 +257,8 @@ func (cs *CortexSession) applyInTurnDemotion(req *AgentRequest, turnStart int) {
 		// in-memory half.
 		cs.inTurnOriginals[abs] = m.Content
 		label := activityLabelForCallID(req.Messages, m.ToolCallID)
-		m.Content = cache.InTurnStubContent(label, countLines(m.Content),
-			!isErrResult(m.Content), firstErrLine(m.Content), fmtCitation(cs.SessionID, abs))
+		m.Content = cache.InTurnStub(label, countLines(m.Content),
+			resultStatus(m.Content), firstErrLine(m.Content), fmtCitation(cs.SessionID, abs))
 	}
 }
 
@@ -341,6 +342,17 @@ func countLines(s string) int {
 		}
 	}
 	return n
+}
+
+// resultStatus is a tool result's status word in its stub.
+func resultStatus(s string) string {
+	switch {
+	case isErrResult(s):
+		return "error"
+	case tools.OutcomeUnknown(s):
+		return "outcome unknown"
+	}
+	return "ok"
 }
 
 // isErrResult reports whether s looks like a failed tool result —
